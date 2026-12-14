@@ -42,6 +42,7 @@ struct Service {
     enhancers: Vec<&'static dyn MusicProvider>,
     resolver: &'static Resolver,
     arbiter: Mutex<Arbiter>,
+    timeline: Mutex<Option<Timeline>>,
     /// 控制发往当前上岛的会话
     shown: Mutex<Option<(String, Option<&'static dyn MusicProvider>)>>,
 }
@@ -55,6 +56,35 @@ impl std::fmt::Debug for Service {
 static SERVICE: OnceLock<Service> = OnceLock::new();
 static INTEGRATIONS: &[&dyn Integration] = &[&ncm::NETEASE, &kugou::KUGOU, &qqmusic::QQMUSIC];
 static PUSH: PushSignal = PushSignal::new();
+
+/// 与 kugou qqmusic 的 DRIFT_MS 一致
+const DRIFT_MS: f64 = 1000.0;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Timeline {
+    position_ms: i64,
+    anchor_epoch_ms: i64,
+    rate: f64,
+}
+
+impl Timeline {
+    fn at(&self, epoch_ms: i64) -> f64 {
+        self.position_ms as f64 + (epoch_ms - self.anchor_epoch_ms) as f64 * self.rate
+    }
+
+    /// 匀速走动沿用旧锚点 推送按内容去重
+    fn settle(self, prev: Option<Timeline>) -> Timeline {
+        match prev {
+            Some(p)
+                if p.rate == self.rate
+                    && (p.at(self.anchor_epoch_ms) - self.position_ms as f64).abs() <= DRIFT_MS =>
+            {
+                p
+            }
+            _ => self,
+        }
+    }
+}
 
 fn request_push() {
     PUSH.request();
@@ -83,6 +113,7 @@ fn init(app: AppHandle) {
         enhancers,
         resolver,
         arbiter: Mutex::new(Arbiter::default()),
+        timeline: Mutex::new(None),
         shown: Mutex::new(None),
     });
     push::start(app, &PUSH, "music:state", current_state);
@@ -136,6 +167,17 @@ pub fn current_state() -> MusicState {
 
     let local = enhancer.and_then(|e| e.lyrics(&src));
     let r = svc.resolver.observe(&src, local);
+    let timeline = {
+        let mut last = svc.timeline.lock().unwrap_or_else(|e| e.into_inner());
+        let next = Timeline {
+            position_ms: src.position_ms,
+            anchor_epoch_ms: src.anchor_epoch_ms,
+            rate: src.rate,
+        }
+        .settle(*last);
+        *last = Some(next);
+        next
+    };
     let track = if r.title.is_empty() {
         fallback_track(&src.source_app_id)
     } else {
@@ -149,9 +191,9 @@ pub fn current_state() -> MusicState {
         album: r.album,
         source_app_id: Some(src.source_app_id.clone()),
         song_id: src.song_id.as_ref().map(SongRef::key),
-        position_ms: src.position_ms,
-        anchor_epoch_ms: src.anchor_epoch_ms,
-        rate: src.rate,
+        position_ms: timeline.position_ms,
+        anchor_epoch_ms: timeline.anchor_epoch_ms,
+        rate: timeline.rate,
         duration_ms: r.duration_ms,
         seek_supported: src.seek_supported,
         artwork_url: r.artwork_url,
@@ -271,6 +313,35 @@ fn route(action: Control) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn timeline(position_ms: i64, anchor_epoch_ms: i64, rate: f64) -> Timeline {
+        Timeline {
+            position_ms,
+            anchor_epoch_ms,
+            rate,
+        }
+    }
+
+    #[test]
+    fn steady_progress_keeps_previous_anchor() {
+        let prev = timeline(10_000, 1_000, 1.0);
+        assert_eq!(timeline(12_030, 3_000, 1.0).settle(Some(prev)), prev);
+    }
+
+    #[test]
+    fn paused_reread_keeps_previous_anchor() {
+        let prev = timeline(10_000, 1_000, 0.0);
+        assert_eq!(timeline(10_000, 9_000, 0.0).settle(Some(prev)), prev);
+    }
+
+    #[test]
+    fn seek_or_rate_change_takes_new_anchor() {
+        let prev = timeline(10_000, 1_000, 1.0);
+        let seek = timeline(60_000, 3_000, 1.0);
+        assert_eq!(seek.settle(Some(prev)), seek);
+        let pause = timeline(12_000, 3_000, 0.0);
+        assert_eq!(pause.settle(Some(prev)), pause);
+    }
 
     #[test]
     fn fallback_track_uses_aumid_tail_or_last_30_chars() {
