@@ -3,6 +3,7 @@ import { musicApi } from '@/platform/music';
 import { mediaUrl } from '@/platform/media';
 import { settings } from '@/core/settings';
 import { on as onAppEvent } from '@/core/bus';
+import { shellView } from '@/shell/view';
 import type { LyricLine, MusicAction, MusicState } from '@/platform/types';
 import { extrapolate as extrapolateAnchor, formatTimeMs, lyricIndexAt, trackIdentity } from './math';
 
@@ -163,7 +164,11 @@ function markPlayAction() {
 function tick() {
   lastTickAt = Date.now();
   if (!musicState.isPlaying || musicState.isScrubbing) return;
-  musicState.positionMs = extrapolate(Date.now());
+  const position = extrapolate(Date.now());
+  // 收起时只有歌词切行可见
+  if (shellView.mode !== 'large' && lyricIndexAt(musicState.lyricLines, position) === lyricIndex.value)
+    return;
+  musicState.positionMs = position;
 }
 
 /** webview 后台节流停跳则重建 */
@@ -184,6 +189,12 @@ export function startMusicSync() {
   watch(
     () => settings.diagnostics.musicPoll,
     (on) => on && void refresh()
+  );
+  watch(
+    () => shellView.mode,
+    (mode) => {
+      if (mode === 'large' && !musicState.isScrubbing) musicState.positionMs = extrapolate(Date.now());
+    }
   );
   // 歌词切行延迟上限
   lastTickAt = Date.now();
