@@ -38,6 +38,7 @@ macro_rules! ipc_handlers {
             crate::ipc::app::displays_list,
             crate::ipc::app::shell_open_external,
             crate::ipc::app::diag_reveal,
+            crate::ipc::app::diag_advise_reload,
             crate::ipc::window::window_set_hot_rect,
             crate::ipc::window::window_reload,
             crate::ipc::window::window_reload_advice,

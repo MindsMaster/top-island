@@ -239,6 +239,8 @@ const zhCN: Messages = {
   diagDevOverlay: '开发者模式',
   diagLogLabel: '诊断日志',
   diagLogReveal: '打开文件夹',
+  diagReloadLabel: '重载岛界面',
+  diagReloadBtn: '空闲时重载',
   settingsResetTitle: '重置应用',
   settingsResetHint:
     '将删除本应用的全部本地数据，包括设置、剪贴板历史、待办、消息记录和微信密钥，并重启应用。重启后恢复初始状态。此操作不可撤销。',

@@ -42,6 +42,12 @@ async function confirm() {
         {{ t('diagLogReveal') }}
       </button>
     </div>
+    <div class="setting-row">
+      <div class="setting-label">{{ t('diagReloadLabel') }}</div>
+      <button class="setting-action-btn" @click="systemApi.adviseReload()">
+        {{ t('diagReloadBtn') }}
+      </button>
+    </div>
     <SettingSwitch v-model="settings.diagnostics.devOverlay" :label="t('diagDevOverlay')" />
   </section>
   <section class="setting-section">

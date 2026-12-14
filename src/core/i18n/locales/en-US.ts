@@ -243,6 +243,8 @@ const enUS: Messages = {
   diagDevOverlay: 'Developer mode',
   diagLogLabel: 'Diagnostic log',
   diagLogReveal: 'Open folder',
+  diagReloadLabel: 'Reload island',
+  diagReloadBtn: 'Reload when idle',
   settingsResetTitle: 'Reset app',
   settingsResetHint:
     'Delete all local data for this app, including settings, clipboard history, tasks, message history and the WeChat key. The app will restart with its initial settings. This cannot be undone.',

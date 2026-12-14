@@ -9,4 +9,5 @@ export const systemApi = {
   /** 后端只放行 http mailto */
   openExternal: (url: string) => call('shell_open_external', { url }),
   revealDataDir: () => call('diag_reveal'),
+  adviseReload: () => call('diag_advise_reload'),
 };

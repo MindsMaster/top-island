@@ -56,6 +56,11 @@ pub async fn shell_open_external(url: String) -> AppResult<()> {
 }
 
 #[tauri::command]
+pub fn diag_advise_reload(app: AppHandle) {
+    infra::heal::advise(&app, "手动触发".into());
+}
+
+#[tauri::command]
 pub async fn diag_reveal() -> AppResult<()> {
     let dir = infra::paths::data_dir()?;
     tauri_plugin_opener::open_path(&dir, None::<&str>)
