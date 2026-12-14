@@ -19,8 +19,14 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .on_page_load(move |webview, payload| {
-            if webview.label() == "island" && payload.event() == PageLoadEvent::Finished {
-                eprintln!("[startup] 首屏 {}ms", started.elapsed().as_millis());
+            if webview.label() != "island" {
+                return;
+            }
+            match payload.event() {
+                PageLoadEvent::Started => island_windows::input::resend_on_next_rect(),
+                PageLoadEvent::Finished => {
+                    eprintln!("[startup] 首屏 {}ms", started.elapsed().as_millis());
+                }
             }
         })
         .setup(move |app| {

@@ -55,6 +55,8 @@ struct HoverState {
     hover: Option<Rect>,
     interactive_inside: bool,
     hover_inside: bool,
+    /// 补发重载期间丢失的推送
+    resend: bool,
     tx: Sender<HoverChange>,
 }
 
@@ -66,11 +68,18 @@ pub fn set_hover_rect(interactive: Option<Rect>, hover: Option<Rect>) {
     if let Some(st) = guard.as_mut() {
         st.interactive = interactive;
         st.hover = hover;
-        evaluate(st);
+        let force = std::mem::take(&mut st.resend);
+        evaluate(st, force);
     }
 }
 
-fn evaluate(st: &mut HoverState) {
+pub fn resend_on_next_rect() {
+    if let Some(st) = HOVER.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+        st.resend = true;
+    }
+}
+
+fn evaluate(st: &mut HoverState, force: bool) {
     let (x, y) = cursor_position();
     let pt = POINT { x, y };
     let interactive_inside = match &st.interactive {
@@ -81,7 +90,8 @@ fn evaluate(st: &mut HoverState) {
         None => interactive_inside,
         Some(r) => r.contains(pt),
     };
-    if interactive_inside != st.interactive_inside || hover_inside != st.hover_inside {
+    let changed = interactive_inside != st.interactive_inside || hover_inside != st.hover_inside;
+    if changed || force {
         st.interactive_inside = interactive_inside;
         st.hover_inside = hover_inside;
         let _ = st.tx.send(HoverChange {
@@ -142,7 +152,7 @@ unsafe extern "system" fn input_wnd_proc(
                 // Raw Input 给相对位移 命中判定读 GetCursorPos
                 if let Ok(mut guard) = HOVER.try_lock() {
                     if let Some(st) = guard.as_mut() {
-                        evaluate(st);
+                        evaluate(st, false);
                     }
                 }
                 // WM_INPUT 必须交 DefWindowProc 清理
@@ -175,6 +185,7 @@ pub fn start_input(handlers: InputHandlers) {
             hover: None,
             interactive_inside: false,
             hover_inside: false,
+            resend: false,
             tx,
         });
         true

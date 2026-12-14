@@ -9,6 +9,13 @@ export const windowApi = {
 
   hideSelf: () => getCurrentWindow().hide(),
 
+  /** 后端限频 false 为冷却中 */
+  reload: (reason: string) => call<boolean>('window_reload', { reason }),
+
+  reloadAdvice: () => call<string | null>('window_reload_advice'),
+
+  onReloadAdvised: (cb: (reason: string) => void) => on<string>('island:reload-advised', cb),
+
   /** 穿透态唯一可靠悬停源 */
   onHover: (cb: (inside: boolean) => void) => on<boolean>('island:hover', cb),
 

@@ -58,6 +58,10 @@ static MAIN_PING_SENT_MS: AtomicI64 = AtomicI64::new(0);
 const PROBE_EVERY: Duration = Duration::from_secs(1);
 const MAIN_HUNG_AFTER_MS: i64 = 5_000;
 const DUMP_COOLDOWN: Duration = Duration::from_secs(120);
+/// 睡眠超时判为系统停顿 含休眠唤醒
+const STALL_AFTER_MS: i64 = 3_000;
+/// 系统平稳后再建议重载
+const SETTLED_AFTER_MS: i64 = 30_000;
 
 pub fn start(app: AppHandle) {
     static START: Once = Once::new();
@@ -75,8 +79,15 @@ pub fn start(app: AppHandle) {
 fn run(app: AppHandle) {
     let mut last_dump: Option<Instant> = None;
     let mut hung_reported = false;
+    let mut unsettled: Option<(i64, String)> = None;
     loop {
+        let before = now_ms();
         std::thread::sleep(PROBE_EVERY);
+        let overrun = now_ms() - before - PROBE_EVERY.as_millis() as i64;
+        if overrun > STALL_AFTER_MS {
+            eprintln!("[watchdog] 系统停顿 {overrun}ms");
+            unsettled = Some((now_ms(), format!("系统停顿 {overrun}ms")));
+        }
 
         // 探针回来才再投 防队列堆积
         let sent = MAIN_PING_SENT_MS.load(Ordering::Relaxed);
@@ -121,6 +132,11 @@ fn run(app: AppHandle) {
                 MAIN_LATENCY_MS.load(Ordering::Relaxed)
             );
             hung_reported = false;
+            unsettled = Some((now, "主线程卡死后恢复".into()));
+        }
+
+        if let Some((_, reason)) = unsettled.take_if(|(since, _)| now - *since > SETTLED_AFTER_MS) {
+            crate::infra::heal::advise(&app, reason);
         }
     }
 }

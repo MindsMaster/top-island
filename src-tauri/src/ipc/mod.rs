@@ -39,6 +39,8 @@ macro_rules! ipc_handlers {
             crate::ipc::app::shell_open_external,
             crate::ipc::app::diag_reveal,
             crate::ipc::window::window_set_hot_rect,
+            crate::ipc::window::window_reload,
+            crate::ipc::window::window_reload_advice,
             crate::ipc::weather::weather_ip_city,
             crate::ipc::weather::weather_geocode,
             crate::ipc::weather::weather_search_city,

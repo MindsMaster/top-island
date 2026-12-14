@@ -211,6 +211,17 @@ export function cancelCountdown() {
   alarmState.countdown.paused = false;
 }
 
+function hhmm(d: Date): string {
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+/** 贪睡计时与当分钟触发记录不落盘 */
+export function holdReload(): boolean {
+  if (snoozeTimer !== null) return true;
+  const hm = hhmm(new Date(alarmState.now));
+  return alarmState.alarms.some((a) => a.enabled && a.time === hm);
+}
+
 function tick() {
   alarmState.now = Date.now();
   const cd = alarmState.countdown;
@@ -220,7 +231,7 @@ function tick() {
   }
   // 同一分钟只触发一次
   const d = new Date(alarmState.now);
-  const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  const hm = hhmm(d);
   const stamp = `${d.toDateString()} ${hm}`;
   const dow = d.getDay();
   for (const a of alarmState.alarms) {

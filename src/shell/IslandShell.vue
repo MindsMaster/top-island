@@ -16,6 +16,7 @@ import { useHotRectReporter } from './useHotRegion';
 import { useIslandMode } from './useIslandMode';
 import { usePanelDeck } from './usePanelDeck';
 import { CONTROLS, usePointerDrag } from './usePointerDrag';
+import { useSelfHeal } from './useSelfHeal';
 import { setShellView } from './view';
 
 const { t, initI18n } = useI18n();
@@ -100,6 +101,19 @@ const hot = useHotRectReporter({
   getIslandEl: () => islandEl.value,
   // 平时勿报 全屏容器会废掉穿透
   getFullRect: () => containerEl.value?.getBoundingClientRect() ?? null,
+});
+
+useSelfHeal({
+  transition: () => [island.mode.value, deck.activePanel.value],
+  idle: () =>
+    island.mode.value === 'still' &&
+    !island.isHovered.value &&
+    !island.isHidden.value &&
+    !hide.dragging.value &&
+    !deck.isDragging.value &&
+    !alertState.active &&
+    !modules.some((m) => (m.holdContent?.() ?? false) || (m.holdReload?.() ?? false)),
+  getIslandEl: () => islandEl.value,
 });
 
 setShellCommands({

@@ -45,4 +45,7 @@ export interface IslandModule {
 
   /** 悬停时不要切到 quick 态 本模块当前内容更重要 */
   holdContent?(): boolean;
+
+  /** 存在仅驻内存的进行中状态 暂缓重载岛 */
+  holdReload?(): boolean;
 }
