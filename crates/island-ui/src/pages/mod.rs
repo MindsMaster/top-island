@@ -10,6 +10,7 @@ use crate::motion::{Spring, FULL};
 use crate::strings as s;
 
 pub mod agents;
+pub mod calendar;
 pub mod music;
 pub mod tasks;
 pub mod weather;
