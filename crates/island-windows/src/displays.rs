@@ -9,7 +9,7 @@ use windows::Win32::Devices::Display::{
 };
 use windows::Win32::Foundation::ERROR_SUCCESS;
 
-/// GDI 设备名 映射 系统设置里的显示器型号名
+/// GDI 设备名到显示器型号名
 pub fn monitor_friendly_names() -> HashMap<String, String> {
     let mut map = HashMap::new();
     unsafe {

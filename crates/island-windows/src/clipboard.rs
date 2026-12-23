@@ -3,8 +3,8 @@ use std::time::Duration;
 use windows::core::w;
 use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL};
 use windows::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
-    RegisterClipboardFormatW, SetClipboardData,
+    CloseClipboard, EmptyClipboard, GetClipboardData, GetClipboardSequenceNumber,
+    IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
 };
 use windows::Win32::System::Memory::{
     GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE,
@@ -28,7 +28,7 @@ struct ClipboardGuard {
     _lock: std::sync::MutexGuard<'static, ()>,
 }
 
-/// 他进程会短暂持有剪贴板 撞锁退避重试
+/// 别的进程会短暂占住剪贴板
 fn open_clipboard() -> Result<ClipboardGuard> {
     let lock = CLIPBOARD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut last_err = None;
@@ -72,9 +72,8 @@ pub fn read_text() -> Result<Option<String>> {
         let slice = std::slice::from_raw_parts(ptr as *const u16, len);
         from_wide_nul(slice)
     };
-    if let Err(e) = unsafe { GlobalUnlock(hglobal) } {
-        eprintln!("[clipboard] GlobalUnlock 失败: {e}");
-    }
+    // 解锁到零时返回 FALSE 不是失败
+    let _ = unsafe { GlobalUnlock(hglobal) };
     Ok(Some(text))
 }
 
@@ -88,10 +87,7 @@ pub fn write_text(text: &str) -> Result<()> {
         return Err(WinError::api("写入剪贴板", "GlobalLock 返回空指针"));
     }
     unsafe { std::ptr::copy_nonoverlapping(wide.as_ptr(), ptr as *mut u16, wide.len()) };
-    if let Err(e) = unsafe { GlobalUnlock(hglobal) } {
-        let _ = unsafe { GlobalFree(Some(hglobal)) };
-        return Err(WinError::api("写入剪贴板", e));
-    }
+    let _ = unsafe { GlobalUnlock(hglobal) };
 
     // SetClipboardData 成功前失败路径须自己 GlobalFree
     let _guard = match open_clipboard() {
@@ -113,7 +109,11 @@ pub fn write_text(text: &str) -> Result<()> {
     Ok(())
 }
 
-/// 只探测不解码 同步解码会卡鼠标钩子
+/// 内容每变一次递增
+pub fn sequence() -> u32 {
+    unsafe { GetClipboardSequenceNumber() }
+}
+
 pub fn has_image() -> bool {
     let available = |fmt: u32| unsafe { IsClipboardFormatAvailable(fmt) }.is_ok();
     if available(CF_BITMAP) || available(CF_DIB) || available(CF_DIBV5) {

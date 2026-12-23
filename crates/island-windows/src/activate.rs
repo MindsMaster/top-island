@@ -12,8 +12,7 @@ fn custom_activator(aumid: &str) -> Option<String> {
 }
 
 /// INotificationActivationCallback IID 53E31837-6600-4A81-9395-75CFFE746F94
-/// vtable 布局考据自 ToastActivation.cs
-/// interface 宏引用 ::windows_core 本 crate 无直接依赖 故手写 vtable
+/// interface 宏要求直接依赖 windows_core
 #[repr(transparent)]
 #[derive(Clone)]
 struct NotificationActivationCallback(windows::core::IUnknown);
@@ -37,20 +36,19 @@ unsafe impl Interface for NotificationActivationCallback {
 }
 
 impl NotificationActivationCallback {
-    /// key/value 数据对不转发 与 winbridge 一致
     unsafe fn activate(&self, aumid: PCWSTR, invoked_args: PCWSTR) -> windows::core::HRESULT {
         unsafe { (self.vtable().activate)(self.as_raw(), aumid, invoked_args, std::ptr::null(), 0) }
     }
 }
 
-/// vtable 占位 数据不转发
+/// 仅占位 数据不转发
 #[repr(C)]
 struct NOTIFICATION_USER_INPUT_DATA {
     key: PCWSTR,
     value: PCWSTR,
 }
 
-/// ShellExecute 返回值 >32 才成功 <=32 是错误码
+/// ShellExecute 返回 32 及以下是错误码
 fn shell_open(file: &str, params: Option<&str>) -> bool {
     let verb = HSTRING::from("open");
     let file = HSTRING::from(file);
@@ -70,7 +68,6 @@ fn shell_open(file: &str, params: Option<&str>) -> bool {
     result.0 as usize > 32
 }
 
-/// 链路与 ToastActivation.cs 一致
 pub fn activate_toast(aumid: &str, launch: &str, atype: &str) -> String {
     // 重复 CoInitializeEx 返回 S_FALSE 无害
     unsafe {

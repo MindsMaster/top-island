@@ -1,7 +1,6 @@
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use serde::Serialize;
 use windows::core::{Ref, RuntimeType, BOOL};
 use windows::Foundation::TypedEventHandler;
 use windows::Media::Control::{
@@ -18,7 +17,7 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP,
-    VIRTUAL_KEY,
+    VIRTUAL_KEY, VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE, VK_MEDIA_PREV_TRACK,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetWindowTextLengthW, GetWindowThreadProcessId, SendMessageTimeoutW,
@@ -29,8 +28,7 @@ use windows_future::{AsyncStatus, IAsyncOperation};
 use crate::coreaudio::com_init_mta;
 use crate::error::{Result, WinError};
 
-#[derive(Debug, Clone, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default)]
 pub struct SmtcSessionInfo {
     pub title: String,
     pub artist: String,
@@ -83,7 +81,7 @@ fn block_on_load(
     op.GetResults()
 }
 
-/// 过滤自身闹铃等产生的会话 否则岛会暂停自己
+/// 自己放的铃声也会成为会话
 fn is_self_session(app_id: &str) -> bool {
     if app_id.is_empty() {
         return false;
@@ -108,6 +106,7 @@ fn now_1601_100ns() -> i64 {
 pub struct SmtcClient {
     manager: Option<SessionManager>,
     manager_time: Option<Instant>,
+    trouble: Option<String>,
 }
 
 impl SmtcClient {
@@ -115,10 +114,11 @@ impl SmtcClient {
         Self {
             manager: None,
             manager_time: None,
+            trouble: None,
         }
     }
 
-    /// 新建 manager 时间线延迟填充 故常驻并定期重建
+    /// 新建后时间线延迟填充 故常驻
     fn manager(&mut self) -> Result<&SessionManager> {
         let stale = self
             .manager_time
@@ -136,17 +136,11 @@ impl SmtcClient {
     }
 
     /// 同一来源多会话时播放中的在前
-    fn all(&mut self) -> Vec<(String, Session)> {
-        let sessions = match self.manager().and_then(|m| {
-            m.GetSessions()
-                .map_err(|e| WinError::api("SMTC 会话列表", e))
-        }) {
-            Ok(s) => s,
-            Err(e) => {
-                eprintln!("[smtc] 枚举媒体会话失败: {e}");
-                return Vec::new();
-            }
-        };
+    fn all(&mut self) -> Result<Vec<(String, Session)>> {
+        let sessions = self
+            .manager()?
+            .GetSessions()
+            .map_err(|e| WinError::api("SMTC 会话列表", e))?;
         let mut out: Vec<(String, Session, bool)> = Vec::new();
         for s in (0..sessions.Size().unwrap_or(0)).filter_map(|i| sessions.GetAt(i).ok()) {
             let app = s
@@ -166,27 +160,33 @@ impl SmtcClient {
                 None => out.push((app, s, playing)),
             }
         }
-        out.into_iter().map(|(a, s, _)| (a, s)).collect()
+        Ok(out.into_iter().map(|(a, s, _)| (a, s)).collect())
     }
 
     fn find(&mut self, app: &str) -> Option<Session> {
         self.all()
+            .unwrap_or_default()
             .into_iter()
             .find_map(|(a, s)| (a == app).then_some(s))
     }
 
     /// 每个来源应用一条
     pub fn sessions(&mut self) -> Vec<SmtcSessionInfo> {
-        self.all()
-            .into_iter()
-            .filter_map(|(app, s)| match info_of(app, &s) {
-                Ok(info) => Some(info),
-                Err(e) => {
-                    eprintln!("[smtc] 读取会话失败: {e}");
-                    None
-                }
-            })
-            .collect()
+        let mut trouble = None;
+        let all = self.all().unwrap_or_else(|e| {
+            trouble = Some(e.to_string());
+            Vec::new()
+        });
+        let read = |(app, s)| info_of(app, &s).map_err(|e| trouble = Some(e.to_string()));
+        let list = all.into_iter().map(read).filter_map(|r| r.ok()).collect();
+        // 每两秒轮询 只记变化
+        if self.trouble != trouble {
+            if let Some(e) = &trouble {
+                eprintln!("[smtc] 读取媒体会话失败: {e}");
+            }
+            self.trouble = trouble;
+        }
+        list
     }
 
     pub fn thumbnail(&mut self, app: &str) -> Option<Vec<u8>> {
@@ -244,9 +244,9 @@ impl SmtcClient {
             return;
         }
         let vk = match action {
-            MediaAction::Play | MediaAction::Pause => 0xB3, // VK_MEDIA_PLAY_PAUSE
-            MediaAction::Next => 0xB0,                      // VK_MEDIA_NEXT_TRACK
-            MediaAction::Prev => 0xB1,                      // VK_MEDIA_PREV_TRACK
+            MediaAction::Play | MediaAction::Pause => VK_MEDIA_PLAY_PAUSE,
+            MediaAction::Next => VK_MEDIA_NEXT_TRACK,
+            MediaAction::Prev => VK_MEDIA_PREV_TRACK,
         };
         press_media_key(vk);
     }
@@ -353,7 +353,6 @@ fn thumbnail_of(session: &Session) -> Result<Option<Vec<u8>>> {
             .ReadBytes(&mut chunk)
             .map_err(|e| WinError::api("SMTC 封面读取", e))?;
         out.extend_from_slice(&chunk);
-        // 异常来源防内存拖垮
         if out.len() > 16 * 1024 * 1024 {
             return Err(WinError::api("SMTC 封面读取", "封面超过 16MB，放弃"));
         }
@@ -364,13 +363,12 @@ fn thumbnail_of(session: &Session) -> Result<Option<Vec<u8>>> {
     Ok(Some(out))
 }
 
-/// keybd_event 已废弃 走 SendInput
-fn press_media_key(vk: u16) {
+fn press_media_key(vk: VIRTUAL_KEY) {
     let key = |flags| INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 {
             ki: KEYBDINPUT {
-                wVk: VIRTUAL_KEY(vk),
+                wVk: vk,
                 wScan: 0,
                 dwFlags: flags,
                 time: 0,
@@ -388,7 +386,7 @@ fn press_media_key(vk: u16) {
     }
 }
 
-/// APPCOMMAND 在 lParam 高 16 位 超时防目标挂起拖死本进程
+/// APPCOMMAND 在 lParam 高 16 位
 fn send_app_command_hwnd(hwnd: HWND, cmd: i32) -> bool {
     let mut result = 0usize;
     let delivered = unsafe {
@@ -495,7 +493,7 @@ impl Watcher {
         Ok(w)
     }
 
-    /// 会话增删后必须重挂 新会话此前无订阅
+    /// 会话增删后须重挂
     fn resubscribe(&mut self) -> Result<()> {
         if let Some((t1, t2)) = self.mgr_tokens.take() {
             if self.manager.RemoveSessionsChanged(t1).is_err()
@@ -608,22 +606,23 @@ pub fn start_watch(on_change: impl Fn() + Send + 'static) {
 fn watch_loop(on_change: impl Fn()) {
     let (tx, rx) = channel::<()>();
     // 服务未就绪时创建会失败 重试
+    let mut told = false;
     let mut watcher = loop {
         match Watcher::new(tx.clone()) {
             Ok(w) => break w,
             Err(e) => {
-                eprintln!("[smtc] 会话管理器创建失败，2s 后重试: {e}");
+                if !std::mem::replace(&mut told, true) {
+                    eprintln!("[smtc] 会话管理器创建失败，每 2s 重试: {e}");
+                }
                 std::thread::sleep(Duration::from_secs(2));
             }
         }
     };
-    // 先推一次当前快照
     let _ = tx.send(());
     loop {
         if rx.recv().is_err() {
             return;
         }
-        // 防抖归并成串事件
         loop {
             match rx.recv_timeout(Duration::from_millis(150)) {
                 Ok(()) => {}

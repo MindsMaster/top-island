@@ -18,7 +18,7 @@ use windows::Win32::UI::Shell::{
 };
 
 const ICON_PX: i32 = 64;
-/// 过期后未命中才重建 命中不触发扫描
+/// 过期且未命中才重建
 const INDEX_TTL: Duration = Duration::from_secs(60);
 
 const PKEY_APP_USER_MODEL_ID: PROPERTYKEY = PROPERTYKEY {
@@ -77,7 +77,7 @@ pub(crate) fn registry_value(aumid: &str, value: &str) -> Option<String> {
     None
 }
 
-/// 首扫连带 COM 冷启动慢 预热别落在首条通知
+/// 首次扫描与 COM 冷启动慢
 pub fn prewarm() {
     let _ = shell_item(std::ffi::OsStr::new(
         "shell:AppsFolder\\Microsoft.Windows.Explorer",
@@ -171,7 +171,7 @@ fn build_index() -> Index {
         let dir = Path::new(&root).join(r"Microsoft\Windows\Start Menu\Programs");
         walk(&dir, &mut |lnk| {
             if let Some(id) = shortcut_aumid(lnk) {
-                // 同 AUMID 保留先扫到的 用户目录先于公共目录
+                // 用户目录先于公共目录
                 links.entry(id).or_insert_with(|| lnk.to_path_buf());
             }
         });

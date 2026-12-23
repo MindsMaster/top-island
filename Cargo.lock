@@ -519,7 +519,6 @@ version = "0.1.0"
 dependencies = [
  "png",
  "rusqlite",
- "serde",
  "windows",
  "windows-future",
 ]

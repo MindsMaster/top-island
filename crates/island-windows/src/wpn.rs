@@ -2,7 +2,7 @@ use rusqlite::{Connection, OpenFlags};
 
 use crate::error::{Result, WinError};
 
-/// Payload 为 UTF-16LE 或 UTF-8 判别沿用 WpnDatabase.cs
+/// Payload 为 UTF-16LE 或 UTF-8
 fn decode_payload(blob: &[u8]) -> String {
     if blob.len() >= 2 && blob[0] == 0xFF && blob[1] == 0xFE {
         return utf16(&blob[2..]);
@@ -66,7 +66,7 @@ pub fn source_fingerprint() -> DbFingerprint {
 }
 
 fn filetime_to_unix_ms(filetime: i64) -> i64 {
-    // FILETIME 1601 起 100ns <=0 按 0 同 WpnDatabase.cs
+    // FILETIME 自 1601 年起 单位 100ns
     if filetime <= 0 {
         return 0;
     }
@@ -83,7 +83,7 @@ pub struct WpnToast {
     pub payload: String,
 }
 
-/// 水位必须按 raw_max 推进 其含上层过滤掉的空壳
+/// 水位须按 raw_max 推进 其含空壳
 pub fn toasts_since(since_id: i64) -> Result<(Vec<WpnToast>, i64)> {
     let path = copy_db()?;
     let conn = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_WRITE)
