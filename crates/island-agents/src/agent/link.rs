@@ -1,0 +1,233 @@
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Write};
+use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpStream};
+use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use island_agents::{PORT, TOKEN};
+use island_core::AgentsConfig;
+use serde_json::{json, Value};
+
+use crate::procs;
+
+const RETRY: Duration = Duration::from_secs(5);
+const CONNECT_WAIT: Duration = Duration::from_secs(1);
+/// 工具会等命令 hook 跑完
+const HOOK_CONNECT_WAIT: Duration = Duration::from_millis(200);
+const ACCESS_WAIT: Duration = Duration::from_millis(500);
+const CALL_WAIT: Duration = Duration::from_secs(5);
+
+enum Msg {
+    Client { id: String, source: String },
+    Frame(Value),
+    Lost(u64),
+}
+
+#[derive(Debug, Default)]
+struct Shared {
+    access: Mutex<Option<AgentsConfig>>,
+    known: Condvar,
+    calls: Mutex<HashMap<u64, Sender<Value>>>,
+}
+
+#[derive(Debug)]
+pub struct Link {
+    tx: Sender<Msg>,
+    shared: Arc<Shared>,
+    next_call: u64,
+}
+
+impl Link {
+    pub fn start(on_access: fn()) -> Self {
+        let (tx, rx) = channel::<Msg>();
+        let shared = Arc::new(Shared::default());
+        let link = Self {
+            tx: tx.clone(),
+            shared: Arc::clone(&shared),
+            next_call: 0,
+        };
+        std::thread::spawn(move || {
+            let mut hello = json!({
+                "token": TOKEN,
+                "source": "",
+                "cwd": cwd(),
+                "host": procs::host(),
+            });
+            let mut conn: Option<TcpStream> = None;
+            let mut round = 0;
+            let mut tried = Instant::now();
+            let mut last_report: Option<Value> = None;
+            loop {
+                let msg = match rx.recv_timeout(RETRY) {
+                    Ok(msg) => Some(msg),
+                    Err(RecvTimeoutError::Timeout) => None,
+                    Err(RecvTimeoutError::Disconnected) => break,
+                };
+                let mut first = false;
+                let frame = match msg {
+                    Some(Msg::Client { id, source }) => {
+                        first = hello["source"] == "";
+                        hello["id"] = id.into();
+                        hello["source"] = source.into();
+                        None
+                    }
+                    Some(Msg::Lost(n)) => {
+                        if n == round {
+                            conn = None;
+                        }
+                        None
+                    }
+                    Some(Msg::Frame(f)) => Some(f),
+                    None => None,
+                };
+                let urgent = first || frame.as_ref().is_some_and(|f| f["t"] == "call");
+                if conn.is_none() && hello["source"] != "" && (urgent || tried.elapsed() >= RETRY) {
+                    conn = connect(&hello, CONNECT_WAIT);
+                    tried = Instant::now();
+                    match conn.as_ref().and_then(|c| c.try_clone().ok()) {
+                        Some(c) => {
+                            round += 1;
+                            listen(c, round, tx.clone(), Arc::clone(&shared), on_access);
+                        }
+                        None => shared.settle_access(),
+                    }
+                    // 岛后启动时补报
+                    if let (Some(c), Some(r)) = (&mut conn, &last_report) {
+                        let mut r = r.clone();
+                        r["late"] = true.into();
+                        let _ = writeln!(c, "{r}");
+                    }
+                }
+                let Some(frame) = frame else { continue };
+                match frame["t"].as_str() {
+                    Some("report") => {
+                        last_report = (frame["finished"] != true).then(|| frame.clone())
+                    }
+                    Some("stop" | "abort") => last_report = None,
+                    _ => {}
+                }
+                let sent = conn
+                    .as_mut()
+                    .is_some_and(|c| writeln!(c, "{frame}").is_ok());
+                if !sent {
+                    if let Some(c) = conn.take() {
+                        let _ = c.shutdown(Shutdown::Both);
+                    }
+                    lock(&shared.calls).remove(&frame["id"].as_u64().unwrap_or_default());
+                }
+            }
+        });
+        link
+    }
+
+    pub fn set_client(&self, id: String, source: String) {
+        let _ = self.tx.send(Msg::Client { id, source });
+    }
+
+    pub fn send(&self, frame: Value) {
+        let _ = self.tx.send(Msg::Frame(frame));
+    }
+
+    /// 岛没开时按关闭算
+    pub fn access(&self) -> AgentsConfig {
+        let guard = lock(&self.shared.access);
+        let (mut guard, _) = self
+            .shared
+            .known
+            .wait_timeout_while(guard, ACCESS_WAIT, |a| a.is_none())
+            .unwrap_or_else(|e| e.into_inner());
+        *guard.get_or_insert_default()
+    }
+
+    pub fn call(&mut self, name: &str, args: &Value) -> Option<Value> {
+        self.next_call += 1;
+        let (tx, rx) = channel();
+        lock(&self.shared.calls).insert(self.next_call, tx);
+        self.send(json!({ "t": "call", "id": self.next_call, "name": name, "args": args }));
+        let reply = rx.recv_timeout(CALL_WAIT).ok();
+        lock(&self.shared.calls).remove(&self.next_call);
+        reply
+    }
+}
+
+impl Shared {
+    fn settle_access(&self) {
+        lock(&self.access).get_or_insert_default();
+        self.known.notify_all();
+    }
+}
+
+fn listen(conn: TcpStream, round: u64, tx: Sender<Msg>, shared: Arc<Shared>, on_access: fn()) {
+    std::thread::spawn(move || {
+        for line in BufReader::new(conn).lines() {
+            let Ok(line) = line else { break };
+            let Ok(frame) = serde_json::from_str::<Value>(&line) else {
+                continue;
+            };
+            match frame["t"].as_str() {
+                Some("access") => {
+                    let next = serde_json::from_value(frame).unwrap_or_default();
+                    let before = lock(&shared.access).replace(next);
+                    shared.known.notify_all();
+                    if before.is_some_and(|b| b != next) {
+                        on_access();
+                    }
+                }
+                Some("result") => {
+                    let id = frame["id"].as_u64().unwrap_or_default();
+                    if let Some(tx) = lock(&shared.calls).remove(&id) {
+                        let _ = tx.send(frame);
+                    }
+                }
+                _ => {}
+            }
+        }
+        lock(&shared.calls).clear();
+        let _ = tx.send(Msg::Lost(round));
+    });
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn cwd() -> String {
+    let dir = std::env::current_dir().unwrap_or_default();
+    dir.to_string_lossy().into_owned()
+}
+
+pub fn send_test() -> bool {
+    let hello = json!({ "token": TOKEN, "source": "Test", "cwd": cwd() });
+    let Some(mut c) = connect(&hello, CONNECT_WAIT) else {
+        return false;
+    };
+    let frame = json!({
+        "t": "report",
+        "stages": ["Top Island"],
+        "step": 1,
+        "finished": true,
+    });
+    let sent = writeln!(c, "{frame}").is_ok();
+    std::thread::sleep(Duration::from_secs(3));
+    sent
+}
+
+pub fn send_hook(event: &str) {
+    let hello = json!({ "token": TOKEN, "hosts": procs::ancestors() });
+    if let Some(mut c) = connect(&hello, HOOK_CONNECT_WAIT) {
+        let _ = writeln!(c, "{}", json!({ "t": event }));
+    }
+}
+
+fn connect(hello: &Value, wait: Duration) -> Option<TcpStream> {
+    let port = std::env::var("TOP_ISLAND_PORT")
+        .ok()
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(PORT);
+    let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    let mut c = TcpStream::connect_timeout(&addr, wait).ok()?;
+    c.set_write_timeout(Some(Duration::from_secs(1))).ok()?;
+    writeln!(c, "{hello}").ok()?;
+    Some(c)
+}

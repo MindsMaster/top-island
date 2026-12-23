@@ -1,0 +1,217 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "plugin:top-island:agents",
+            "tool": "hook",
+            "timeout": 5,
+            "onFailure": "continue",
+            "input": {
+              "event": "${hook_event_name}",
+              "cwd": "${cwd}",
+              "agent": "${agent_id}"
+            }
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "mcp__plugin_top-island_agents__report_progress",
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "plugin:top-island:agents",
+            "tool": "hook",
+            "timeout": 5,
+            "onFailure": "continue",
+            "input": {
+              "event": "${hook_event_name}",
+              "tool": "${tool_name}",
+              "agent": "${agent_id}",
+              "id": "${tool_use_id}"
+            }
+          }
+        ]
+      },
+      {
+        "matcher": "^(?!mcp__plugin_top-island_agents__).*",
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "plugin:top-island:agents",
+            "tool": "hook",
+            "timeout": 5,
+            "onFailure": "continue",
+            "input": {
+              "event": "${hook_event_name}",
+              "cwd": "${cwd}",
+              "agent": "${agent_id}",
+              "tool": "${tool_name}",
+              "detail": "${tool_input.description}",
+              "path": "${tool_input.file_path}",
+              "question": "${tool_input.questions.0.question}"
+            }
+          }
+        ]
+      }
+    ],
+    "PermissionRequest": [
+      {
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "plugin:top-island:agents",
+            "tool": "hook",
+            "timeout": 5,
+            "onFailure": "continue",
+            "input": {
+              "event": "${hook_event_name}",
+              "cwd": "${cwd}",
+              "agent": "${agent_id}",
+              "tool": "${tool_name}",
+              "detail": "${tool_input.description}",
+              "path": "${tool_input.file_path}",
+              "question": "${tool_input.questions.0.question}"
+            }
+          }
+        ]
+      }
+    ],
+    "PermissionDenied": [
+      {
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "plugin:top-island:agents",
+            "tool": "hook",
+            "timeout": 5,
+            "onFailure": "continue",
+            "input": {
+              "event": "${hook_event_name}",
+              "cwd": "${cwd}",
+              "agent": "${agent_id}",
+              "tool": "${tool_name}",
+              "detail": "${tool_input.description}",
+              "path": "${tool_input.file_path}"
+            }
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "matcher": "permission_prompt",
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "plugin:top-island:agents",
+            "tool": "hook",
+            "timeout": 5,
+            "onFailure": "continue",
+            "input": {
+              "event": "${hook_event_name}",
+              "cwd": "${cwd}",
+              "agent": "${agent_id}",
+              "message": "${message}"
+            }
+          }
+        ]
+      }
+    ],
+    "PostToolBatch": [
+      {
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "plugin:top-island:agents",
+            "tool": "hook",
+            "timeout": 5,
+            "onFailure": "continue",
+            "input": {
+              "event": "${hook_event_name}",
+              "cwd": "${cwd}",
+              "agent": "${agent_id}"
+            }
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "plugin:top-island:agents",
+            "tool": "hook",
+            "timeout": 5,
+            "onFailure": "continue",
+            "input": {
+              "event": "${hook_event_name}",
+              "cwd": "${cwd}",
+              "agent": "${agent_id}"
+            }
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "plugin:top-island:agents",
+            "tool": "hook",
+            "timeout": 5,
+            "onFailure": "continue",
+            "input": {
+              "event": "${hook_event_name}",
+              "cwd": "${cwd}",
+              "agent": "${agent_id}",
+              "background": "${background_tasks}"
+            }
+          }
+        ]
+      }
+    ],
+    "StopFailure": [
+      {
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "plugin:top-island:agents",
+            "tool": "hook",
+            "timeout": 5,
+            "onFailure": "continue",
+            "input": {
+              "event": "${hook_event_name}",
+              "cwd": "${cwd}",
+              "agent": "${agent_id}"
+            }
+          }
+        ]
+      }
+    ],
+    "Interrupt": [
+      {
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "plugin:top-island:agents",
+            "tool": "hook",
+            "timeout": 5,
+            "onFailure": "continue",
+            "input": {
+              "event": "${hook_event_name}",
+              "cwd": "${cwd}",
+              "agent": "${agent_id}"
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

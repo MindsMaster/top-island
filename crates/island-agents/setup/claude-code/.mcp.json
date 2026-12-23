@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "agents": {
+      "command": {{EXE_JSON}},
+      "args": [
+        "mcp",
+        "--hooks"
+      ]
+    }
+  }
+}

@@ -1,0 +1,121 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "top-island",
+            "tool": "hook",
+            "timeout": 5,
+            "input": {
+              "event": "${hook_event_name}",
+              "cwd": "${cwd}"
+            }
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "^Bash$",
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "top-island",
+            "tool": "hook",
+            "timeout": 5,
+            "input": {
+              "event": "${hook_event_name}",
+              "cwd": "${cwd}",
+              "tool": "${tool_name}",
+              "detail": "${tool_input.command}"
+            }
+          }
+        ]
+      },
+      {
+        "matcher": "^(apply_patch|spawn_agent|view_image)$",
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "top-island",
+            "tool": "hook",
+            "timeout": 5,
+            "input": {
+              "event": "${hook_event_name}",
+              "cwd": "${cwd}",
+              "tool": "${tool_name}"
+            }
+          }
+        ]
+      }
+    ],
+    "PermissionRequest": [
+      {
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "top-island",
+            "tool": "hook",
+            "timeout": 5,
+            "input": {
+              "event": "${hook_event_name}",
+              "cwd": "${cwd}",
+              "tool": "${tool_name}",
+              "input": "${tool_input}"
+            }
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "top-island",
+            "tool": "hook",
+            "timeout": 5,
+            "input": {
+              "event": "${hook_event_name}",
+              "cwd": "${cwd}"
+            }
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "top-island",
+            "tool": "hook",
+            "timeout": 5,
+            "input": {
+              "event": "${hook_event_name}",
+              "cwd": "${cwd}"
+            }
+          }
+        ]
+      }
+    ],
+    "Interrupt": [
+      {
+        "hooks": [
+          {
+            "type": "mcp_tool",
+            "server": "top-island",
+            "tool": "hook",
+            "timeout": 3,
+            "input": {
+              "event": "${hook_event_name}",
+              "cwd": "${cwd}"
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,280 @@
+use std::collections::BTreeMap;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use island_core::{AgentAccess, AgentsConfig};
+use serde_json::{json, Value};
+
+use crate::hub::{AgentSession, AgentTool, Client, Hub};
+use crate::TOKEN;
+
+const MAX_LINE: u64 = 256 * 1024;
+const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
+const WRITE_TIMEOUT: Duration = Duration::from_secs(1);
+
+pub trait Host: Send + Sync + 'static {
+    fn sessions(&self, list: &[AgentSession]);
+    fn tools(&self, list: &[AgentTool]);
+    fn planner(&self, call: &PlannerCall);
+}
+
+#[derive(Debug, Clone)]
+pub struct PlannerCall {
+    pub id: u64,
+    pub source: String,
+    pub name: String,
+    pub args: Value,
+    pub allow: Allow,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Allow {
+    pub tasks: bool,
+    pub alarms: bool,
+}
+
+struct Inner {
+    hub: Hub,
+    access: AgentsConfig,
+    streams: BTreeMap<u64, TcpStream>,
+    /// 值为连接与对方的编号
+    calls: BTreeMap<u64, (u64, Value)>,
+    next_call: u64,
+}
+
+struct Shared {
+    inner: Mutex<Inner>,
+    host: Box<dyn Host>,
+}
+
+pub struct Server {
+    shared: Arc<Shared>,
+}
+
+impl std::fmt::Debug for Server {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Server").finish_non_exhaustive()
+    }
+}
+
+impl Server {
+    pub fn start(
+        listener: TcpListener,
+        access: AgentsConfig,
+        known: Vec<AgentTool>,
+        host: impl Host,
+    ) -> Self {
+        let shared = Arc::new(Shared {
+            inner: Mutex::new(Inner {
+                hub: Hub::new(known),
+                access,
+                streams: BTreeMap::new(),
+                calls: BTreeMap::new(),
+                next_call: 0,
+            }),
+            host: Box::new(host),
+        });
+        let accepting = Arc::clone(&shared);
+        std::thread::spawn(move || {
+            for (conn, stream) in listener.incoming().flatten().enumerate() {
+                let shared = Arc::clone(&accepting);
+                std::thread::spawn(move || shared.serve(conn as u64 + 1, stream));
+            }
+        });
+        Self { shared }
+    }
+
+    pub fn sessions(&self) -> Vec<AgentSession> {
+        self.shared.lock().hub.sessions()
+    }
+
+    pub fn tools(&self) -> Vec<AgentTool> {
+        self.shared.lock().hub.tools()
+    }
+
+    pub fn settle(&self, id: u64) {
+        let mut inner = self.shared.lock();
+        inner.hub.settle(id);
+        self.shared.host.sessions(&inner.hub.sessions());
+    }
+
+    pub fn remove_tool(&self, id: &str) {
+        let mut inner = self.shared.lock();
+        inner.hub.forget(id);
+        self.shared.host.tools(&inner.hub.tools());
+    }
+
+    pub fn set_access(&self, access: AgentsConfig) {
+        let mut inner = self.shared.lock();
+        if inner.access == access {
+            return;
+        }
+        inner.access = access;
+        let frame = access_frame(access);
+        for stream in inner.streams.values_mut() {
+            let _ = writeln!(stream, "{frame}");
+        }
+    }
+
+    pub fn planner_reply(&self, id: u64, text: &str, error: bool) {
+        self.shared.lock().reply(id, text, error);
+    }
+}
+
+impl Shared {
+    fn lock(&self) -> MutexGuard<'_, Inner> {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn serve(&self, conn: u64, stream: TcpStream) {
+        let _ = stream.set_read_timeout(Some(HELLO_TIMEOUT));
+        let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
+        let mut reader = BufReader::new(stream);
+        // 网页也能连本机
+        let Some(hello) = read_frame(&mut reader).filter(|v| v["token"] == TOKEN) else {
+            return;
+        };
+        let client: Client = serde_json::from_value(hello).unwrap_or_default();
+        // 命令 hook 不报来源
+        if client.source.is_empty() {
+            if let Some(frame) = read_frame(&mut reader) {
+                let mut inner = self.lock();
+                inner.hub.hook(&client.hosts, &frame, now_ms());
+                self.host.sessions(&inner.hub.sessions());
+            }
+            return;
+        }
+        let Ok(mut stream) = reader.get_ref().try_clone() else {
+            return;
+        };
+        let _ = reader.get_ref().set_read_timeout(None);
+        {
+            let mut inner = self.lock();
+            let _ = writeln!(stream, "{}", access_frame(inner.access));
+            inner.streams.insert(conn, stream);
+            inner.hub.join(conn, client);
+            self.host.tools(&inner.hub.tools());
+        }
+        while let Some(frame) = read_frame(&mut reader) {
+            let mut inner = self.lock();
+            if frame["t"] == "call" {
+                self.call(&mut inner, conn, frame);
+            } else {
+                inner.hub.frame(conn, &frame, now_ms());
+                self.host.sessions(&inner.hub.sessions());
+            }
+        }
+        let mut inner = self.lock();
+        inner.streams.remove(&conn);
+        inner.calls.retain(|_, (from, _)| *from != conn);
+        inner.hub.leave(conn);
+        self.host.sessions(&inner.hub.sessions());
+        self.host.tools(&inner.hub.tools());
+    }
+
+    fn call(&self, inner: &mut Inner, conn: u64, mut frame: Value) {
+        // 对方一次只等一个 旧的已超时
+        inner.calls.retain(|_, (from, _)| *from != conn);
+        inner.next_call += 1;
+        let id = inner.next_call;
+        inner.calls.insert(id, (conn, frame["id"].take()));
+        let name = frame["name"].as_str().unwrap_or_default().to_string();
+        let args = frame["args"].take();
+        match check(inner.access, &name, &args) {
+            Ok(allow) => self.host.planner(&PlannerCall {
+                id,
+                source: inner.hub.source(conn).to_string(),
+                name,
+                args,
+                allow,
+            }),
+            Err(text) => inner.reply(id, &text, true),
+        }
+    }
+}
+
+impl Inner {
+    fn reply(&mut self, id: u64, text: &str, error: bool) {
+        let Some((conn, call)) = self.calls.remove(&id) else {
+            return;
+        };
+        if let Some(stream) = self.streams.get_mut(&conn) {
+            let frame = json!({ "t": "result", "id": call, "text": text, "error": error });
+            let _ = writeln!(stream, "{frame}");
+        }
+    }
+}
+
+/// Err 直接回给模型
+fn check(access: AgentsConfig, name: &str, args: &Value) -> Result<Allow, String> {
+    const WHERE: &str = "The user can change this in Top Island: Settings > Agents.";
+    let allow = Allow {
+        tasks: access.tasks > AgentAccess::Off,
+        alarms: access.alarms > AgentAccess::Off,
+    };
+    match name {
+        "read_planner" if !allow.tasks && !allow.alarms => Err(format!(
+            "Not allowed: access to to-dos and alarms is off. {WHERE}"
+        )),
+        "read_planner" => Ok(allow),
+        "edit_planner" => {
+            for (key, what, level) in [
+                ("todos", "to-dos and calendar", access.tasks),
+                ("alarms", "alarms", access.alarms),
+            ] {
+                if !args[key].is_null() && level < AgentAccess::Write {
+                    let state = if level == AgentAccess::Read {
+                        "read-only"
+                    } else {
+                        "off"
+                    };
+                    return Err(format!(
+                        "Not allowed: access to {what} is {state}. Nothing was changed. {WHERE}"
+                    ));
+                }
+            }
+            Ok(allow)
+        }
+        _ => Err("Unknown tool.".into()),
+    }
+}
+
+fn access_frame(access: AgentsConfig) -> Value {
+    json!({ "t": "access", "tasks": access.tasks, "alarms": access.alarms })
+}
+
+fn read_frame(reader: &mut BufReader<TcpStream>) -> Option<Value> {
+    let mut line = String::new();
+    reader.by_ref().take(MAX_LINE).read_line(&mut line).ok()?;
+    serde_json::from_str(&line).ok()
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn access_is_checked_per_kind() {
+        let off = AgentsConfig::default();
+        assert!(check(off, "read_planner", &json!({})).is_err());
+        let mixed = AgentsConfig {
+            tasks: AgentAccess::Write,
+            alarms: AgentAccess::Read,
+        };
+        assert!(check(mixed, "read_planner", &json!({})).unwrap().alarms);
+        assert!(check(mixed, "edit_planner", &json!({ "todos": [{}] })).is_ok());
+        let both = json!({ "todos": [{}], "alarms": [{}] });
+        assert!(check(mixed, "edit_planner", &both)
+            .unwrap_err()
+            .contains("alarms is read-only"));
+        assert!(check(mixed, "other", &json!({})).is_err());
+    }
+}

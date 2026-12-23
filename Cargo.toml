@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/island-agents",
     "crates/island-cloudmusic-bridge",
     "crates/island-core",
     "crates/island-kugou-bridge",

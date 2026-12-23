@@ -446,6 +446,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "island-agents"
+version = "0.1.0"
+dependencies = [
+ "island-core",
+ "serde",
+ "serde_json",
+ "windows",
+]
+
+[[package]]
 name = "island-cloudmusic-bridge"
 version = "0.1.0"
 dependencies = [
