@@ -1,0 +1,32 @@
+[package]
+name = "top-island-gpui"
+description = "Top Island native shell"
+version.workspace = true
+edition.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+gpui.workspace = true
+gpui_platform.workspace = true
+island-core = { path = "../crates/island-core" }
+island-services = { path = "../crates/island-services" }
+island-state = { path = "../crates/island-state" }
+island-ui = { path = "../crates/island-ui" }
+island-windows = { path = "../crates/island-windows" }
+async-channel = "2"
+image = { version = "0.25", default-features = false, features = ["png"] }
+log = "0.4"
+raw-window-handle = "0.6"
+tray-icon = { version = "0.21", default-features = false }
+windows = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_Security",
+    "Win32_System_Console",
+    "Win32_System_Threading",
+] }
+
+[build-dependencies]
+winresource = "0.1"
+
+[lints]
+workspace = true
