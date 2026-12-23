@@ -7,6 +7,7 @@ members = [
     "crates/island-kugou-bridge",
     "crates/island-services",
     "crates/island-state",
+    "crates/island-ui",
     "crates/island-wechat",
     "crates/island-windows",
     "xtask",
@@ -15,6 +16,10 @@ members = [
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
+
+[workspace.dependencies]
+gpui = { git = "https://github.com/zed-industries/gpui", rev = "f1443927", default-features = false, features = ["image"] }
+gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "f1443927", default-features = false }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
