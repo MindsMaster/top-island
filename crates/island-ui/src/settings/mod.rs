@@ -23,6 +23,8 @@ mod face;
 mod general;
 mod messages;
 mod music;
+#[cfg(feature = "headless")]
+pub(crate) mod stage;
 mod weather;
 
 pub const SIZE: (f32, f32) = (480.0, 420.0);

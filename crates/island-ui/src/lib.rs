@@ -2,6 +2,8 @@ mod art;
 mod assets;
 mod deck;
 mod halo;
+#[cfg(feature = "headless")]
+pub mod headless;
 mod island;
 mod look;
 mod morph;

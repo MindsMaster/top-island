@@ -20,6 +20,8 @@ mod hint;
 mod input;
 mod list;
 mod long_text;
+#[cfg(feature = "headless")]
+pub mod rig;
 mod roll;
 mod ruler;
 mod scroll;

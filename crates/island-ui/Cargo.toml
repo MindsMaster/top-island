@@ -19,5 +19,105 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 jiff = "1"
 serde_json = "1"
 
+[[example]]
+name = "widgets"
+required-features = ["headless"]
+
+[[test]]
+name = "behavior"
+required-features = ["headless"]
+
+[[test]]
+name = "widgets"
+required-features = ["headless"]
+
+[[example]]
+name = "island"
+required-features = ["headless"]
+
+[[example]]
+name = "weather"
+required-features = ["headless"]
+
+[[example]]
+name = "music"
+required-features = ["headless"]
+
+[[example]]
+name = "agents"
+required-features = ["headless"]
+
+[[example]]
+name = "tasks"
+required-features = ["headless"]
+
+[[example]]
+name = "calendar"
+required-features = ["headless"]
+
+[[example]]
+name = "alarm"
+required-features = ["headless"]
+
+[[example]]
+name = "clipboard"
+required-features = ["headless"]
+
+[[example]]
+name = "messages"
+required-features = ["headless"]
+
+[[test]]
+name = "weather"
+required-features = ["headless"]
+
+[[test]]
+name = "music"
+required-features = ["headless"]
+
+[[test]]
+name = "agents"
+required-features = ["headless"]
+
+[[test]]
+name = "tasks"
+required-features = ["headless"]
+
+[[test]]
+name = "calendar"
+required-features = ["headless"]
+
+[[test]]
+name = "alarm"
+required-features = ["headless"]
+
+[[test]]
+name = "clipboard"
+required-features = ["headless"]
+
+[[test]]
+name = "messages"
+required-features = ["headless"]
+
+[[example]]
+name = "settings"
+required-features = ["headless"]
+
+[[test]]
+name = "settings"
+required-features = ["headless"]
+
+[[test]]
+name = "motion"
+required-features = ["headless"]
+
+[[test]]
+name = "pieces"
+required-features = ["headless"]
+
+[[test]]
+name = "stress"
+required-features = ["headless"]
+
 [lints]
 workspace = true
