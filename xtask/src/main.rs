@@ -1,20 +1,31 @@
-use std::io::ErrorKind;
-use std::net::{Ipv4Addr, Ipv6Addr, TcpListener};
-use std::path::PathBuf;
+use std::fs::File;
+use std::io::Cursor;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{Context, Result};
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
+use sha2::{Digest, Sha256};
 
-// app 的 build.rs 从 target 嵌入 bridge DLL 二者无依赖边 dev build 须先编 bridge
+/// 工作区版本 岛自身也读它
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 const NEXUS_BASE: &str = "https://repo.azuramc.cc/repository/raw-public/top-island";
 /// raw-public 是聚合组只读 PUT 会 405
 const NEXUS_UPLOAD_RELEASES: &str = "https://repo.azuramc.cc/repository/raw-releases/top-island";
 const NEXUS_UPLOAD_SNAPSHOTS: &str = "https://repo.azuramc.cc/repository/raw-snapshots/top-island";
-/// 硬编码密码只为绕开 bundler 空密码兼容问题
+/// 已有私钥以此加密 换掉就读不出
 const KEY_PASSWORD: &str = "topisland-updater";
-const DEV_PORT: u16 = 1420;
-const DEV_PORT_TRIES: u16 = 20;
+/// 干净系统没有 vcruntime140.dll
+const STATIC_CRT: &str =
+    r#"target.x86_64-pc-windows-msvc.rustflags=["-C","target-feature=+crt-static"]"#;
+
+const NSIS_URL: &str =
+    "https://github.com/tauri-apps/binary-releases/releases/download/nsis-3.11/nsis-3.11.zip";
+const NSIS_SHA256: &str = "c7d27f780ddb6cffb4730138cd1591e841f4b7edb155856901cdf5f214394fa1";
+const NSIS_UTILS_URL: &str = "https://github.com/tauri-apps/nsis-tauri-utils/releases/download/nsis_tauri_utils-v0.5.3/nsis_tauri_utils.dll";
+const NSIS_UTILS_SHA256: &str = "5ba143b5db4a87d32d6e7802e033330aae56cbceabe0d1e3ba41948385ad4709";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -26,7 +37,7 @@ fn main() {
         Some("build") => build(),
         Some("publish") => publish(),
         _ => {
-            eprintln!("usage: cargo xtask <bridge|dev|keygen|build|publish>");
+            eprintln!("usage: cargo xtask <bridge|dev|keygen|keycheck|build|publish>");
             std::process::exit(2);
         }
     };
@@ -40,61 +51,34 @@ fn key_dir() -> PathBuf {
     PathBuf::from(std::env::var("USERPROFILE").expect("USERPROFILE")).join(".tauri")
 }
 
-fn build_bridge() -> Result<()> {
-    println!("编译播放器 bridge 代理 DLL (release)…");
+fn cargo(args: &[&str]) -> Result<()> {
     let status = Command::new("cargo")
-        .args([
-            "build",
-            "-p",
-            "island-cloudmusic-bridge",
-            "-p",
-            "island-kugou-bridge",
-            "--release",
-        ])
+        .args(args)
+        .args(["--config", STATIC_CRT])
         .status()
-        .context("cargo build bridge DLL")?;
-    anyhow::ensure!(status.success(), "编译 bridge DLL 失败");
+        .context("启动 cargo")?;
+    anyhow::ensure!(status.success(), "cargo {} 失败", args.join(" "));
     Ok(())
+}
+
+/// island-services 的 build.rs 嵌入这里的产物 须先编
+fn build_bridge() -> Result<()> {
+    println!("编译播放器 bridge 与 Agent 接入程序 (release)…");
+    cargo(&[
+        "build",
+        "-p",
+        "island-cloudmusic-bridge",
+        "-p",
+        "island-kugou-bridge",
+        "-p",
+        "island-agents",
+        "--release",
+    ])
 }
 
 fn dev() -> Result<()> {
     build_bridge()?;
-    let port = first_free_port(DEV_PORT, DEV_PORT_TRIES)
-        .with_context(|| format!("{DEV_PORT} 起连续 {DEV_PORT_TRIES} 个端口都被占用"))?;
-    if port != DEV_PORT {
-        println!("端口 {DEV_PORT} 被占用，改用 {port}");
-    }
-    // devUrl 由 CLI 先读 必须在起 vite 前定好
-    let config = format!(r#"{{"build":{{"devUrl":"http://localhost:{port}"}}}}"#);
-    let status = Command::new("node")
-        .args([
-            "node_modules/@tauri-apps/cli/tauri.js",
-            "dev",
-            "--config",
-            &config,
-        ])
-        .env("TOP_ISLAND_DEV_PORT", port.to_string())
-        .status()
-        .context("tauri dev")?;
-    anyhow::ensure!(status.success(), "tauri dev 退出非零");
-    Ok(())
-}
-
-fn first_free_port(start: u16, tries: u16) -> Option<u16> {
-    (start..=start.saturating_add(tries - 1)).find(|&p| port_free(p))
-}
-
-/// 通配地址也要探 Windows 下别人占着 0.0.0.0 时 localhost 照样能绑上
-fn port_free(port: u16) -> bool {
-    let v4 = [Ipv4Addr::UNSPECIFIED, Ipv4Addr::LOCALHOST]
-        .into_iter()
-        .all(|ip| TcpListener::bind((ip, port)).is_ok());
-    // 没开 IPv6 的机器绑不上不算占用
-    let v6 = match TcpListener::bind((Ipv6Addr::LOCALHOST, port)) {
-        Ok(_) => true,
-        Err(e) => e.kind() != ErrorKind::AddrInUse,
-    };
-    v4 && v6
+    cargo(&["run", "-p", "top-island-gpui"])
 }
 
 fn keygen() -> Result<()> {
@@ -105,7 +89,6 @@ fn keygen() -> Result<()> {
     if sk.exists() {
         anyhow::bail!("{} 已存在，覆盖请先手动删除", sk.display());
     }
-    // bundler 内嵌 minisign 的空密码语义有版本差异
     let keypair = minisign::KeyPair::generate_encrypted_keypair(Some(KEY_PASSWORD.into()))
         .context("生成密钥对")?;
     let pk_text = keypair.pk.to_box()?.to_string();
@@ -115,33 +98,25 @@ fn keygen() -> Result<()> {
         .to_string();
     std::fs::write(&pk, &pk_text).context("写公钥文件")?;
     std::fs::write(&sk, &sk_text).context("写私钥文件")?;
-    let pubkey_conf = base64::Engine::encode(
-        &base64::engine::general_purpose::STANDARD,
-        pk_text.trim_end(),
-    );
+    let pubkey = STANDARD.encode(pk_text.trim_end());
     println!("私钥: {}", sk.display());
-    println!("tauri.conf.json 的 plugins.updater.pubkey 填：\n{pubkey_conf}");
+    println!("island-services 的 update.rs 中 PUBKEY 填：\n{pubkey}");
     Ok(())
+}
+
+fn secret_key() -> Result<minisign::SecretKey> {
+    let path = key_dir().join("topisland.key");
+    let text = std::fs::read_to_string(&path)
+        .with_context(|| format!("读签名私钥 {}（先 cargo xtask keygen）", path.display()))?;
+    minisign::SecretKeyBox::from_string(&text)
+        .and_then(|b| b.into_secret_key(Some(KEY_PASSWORD.into())))
+        .context("解开签名私钥")
 }
 
 fn keycheck() -> Result<()> {
-    let text = std::fs::read_to_string(key_dir().join("topisland.key")).context("读私钥")?;
-    let keybox = minisign::SecretKeyBox::from_string(&text).context("解析 SecretKeyBox")?;
-    match keybox.into_secret_key(Some(KEY_PASSWORD.into())) {
-        Ok(_) => println!("密码解得开"),
-        Err(e) => println!("密码解不开: {e}"),
-    }
+    secret_key()?;
+    println!("密码解得开");
     Ok(())
-}
-
-fn conf_version() -> Result<String> {
-    let text =
-        std::fs::read_to_string("src-tauri/tauri.conf.json").context("读 tauri.conf.json")?;
-    let conf: serde_json::Value = serde_json::from_str(&text).context("解析 tauri.conf.json")?;
-    conf.get("version")
-        .and_then(|v| v.as_str())
-        .map(String::from)
-        .context("tauri.conf.json 没有 version")
 }
 
 fn channel_of(version: &str) -> &'static str {
@@ -152,55 +127,106 @@ fn channel_of(version: &str) -> &'static str {
     }
 }
 
-fn build() -> Result<()> {
-    build_bridge()?;
+fn fetch(url: &str, sha256: &str) -> Result<Vec<u8>> {
+    println!("下载 {url}");
+    let data = ureq::get(url)
+        .call()
+        .and_then(|mut r| r.body_mut().read_to_vec())
+        .with_context(|| format!("下载 {url}"))?;
+    let hash: String = Sha256::digest(&data)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    anyhow::ensure!(hash == sha256, "{url} 校验和不符: {hash}");
+    Ok(data)
+}
 
-    let key_path = key_dir().join("topisland.key");
-    let key_file =
-        std::fs::read_to_string(&key_path).context("读签名私钥失败（先 cargo xtask keygen）")?;
-    // 该变量须为私钥文件全文的 base64
-    let key = base64::Engine::encode(
-        &base64::engine::general_purpose::STANDARD,
-        key_file.trim_end(),
-    );
+/// 与 Tauri 命令行共用同一缓存
+fn nsis_dir() -> Result<PathBuf> {
+    let tools =
+        PathBuf::from(std::env::var("LOCALAPPDATA").context("缺 LOCALAPPDATA")?).join("tauri");
+    let dir = tools.join("NSIS");
+    if !dir.join("makensis.exe").exists() {
+        zip::ZipArchive::new(Cursor::new(fetch(NSIS_URL, NSIS_SHA256)?))
+            .and_then(|mut z| z.extract(&tools))
+            .context("解压 NSIS")?;
+        std::fs::rename(tools.join("nsis-3.11"), &dir).context("安放 NSIS")?;
+    }
+    let plugins = dir.join("Plugins/x86-unicode/additional");
+    let utils = plugins.join("nsis_tauri_utils.dll");
+    if !utils.exists() {
+        std::fs::create_dir_all(&plugins).context("创建 NSIS 插件目录")?;
+        std::fs::write(&utils, fetch(NSIS_UTILS_URL, NSIS_UTILS_SHA256)?)
+            .context("写 NSIS 插件")?;
+    }
+    Ok(dir)
+}
 
-    // 直驱 tauri.js 绕开 pnpm run 前置 install
-    let status = Command::new("node")
-        .args(["node_modules/@tauri-apps/cli/tauri.js", "build"])
-        .env("TAURI_SIGNING_PRIVATE_KEY", &key)
-        .env("TAURI_SIGNING_PRIVATE_KEY_PASSWORD", KEY_PASSWORD)
+fn installer(app: &Path, out: &Path) -> Result<()> {
+    let nsis = nsis_dir()?;
+    let core = VERSION.split(['-', '+']).next().unwrap_or(VERSION);
+    let define = |name: &str, path: &Path| -> Result<String> {
+        Ok(format!("/D{name}={}", std::path::absolute(path)?.display()))
+    };
+    let status = Command::new(nsis.join("makensis.exe"))
+        .args(["/V2", "/INPUTCHARSET", "UTF8"])
+        .arg(format!("/DVERSION={VERSION}"))
+        .arg(format!("/DFILEVERSION={core}.0"))
+        .arg(define("BINARY", app)?)
+        .arg(define("OUTFILE", out)?)
+        .arg(define(
+            "PLUGINS",
+            &nsis.join("Plugins/x86-unicode/additional"),
+        )?)
+        .arg("build/installer.nsi")
         .status()
-        .context("tauri build")?;
-    anyhow::ensure!(status.success(), "tauri build 失败");
+        .context("启动 makensis")?;
+    anyhow::ensure!(status.success(), "makensis 失败");
+    Ok(())
+}
 
-    let version = conf_version()?;
-    let name = format!("TopIsland_{version}_x64-setup.exe");
-    let nsis_dir = PathBuf::from("target/release/bundle/nsis");
-    let exe = nsis_dir.join(&name);
-    let sig = nsis_dir.join(format!("{name}.sig"));
-    anyhow::ensure!(exe.exists(), "缺少产物 {}", exe.display());
-    anyhow::ensure!(sig.exists(), "缺少签名 {}", sig.display());
+/// 0.0.4 会核对 version 与 feed
+fn sign(file: &Path, key: &minisign::SecretKey) -> Result<String> {
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    let signature = minisign::sign(
+        None,
+        key,
+        File::open(file).context("读安装包")?,
+        Some(&format!("timestamp:{now}\tfile:{name}\tversion:{VERSION}")),
+        Some("signature from tauri secret key"),
+    )
+    .context("签名")?;
+    Ok(STANDARD.encode(signature.to_string()))
+}
+
+fn build() -> Result<()> {
+    let key = secret_key()?;
+    build_bridge()?;
+    cargo(&["build", "-p", "top-island-gpui", "--release"])?;
 
     let out = PathBuf::from("release-feed");
     std::fs::create_dir_all(&out).context("创建 release-feed/")?;
-    std::fs::copy(&exe, out.join(&name)).context("拷贝安装包")?;
-    std::fs::copy(&sig, out.join(format!("{name}.sig"))).context("拷贝签名")?;
+    let name = format!("TopIsland_{VERSION}_x64-setup.exe");
+    let exe = out.join(&name);
+    installer(Path::new("target/release/top-island-gpui.exe"), &exe)?;
+    let signature = sign(&exe, &key)?;
+    std::fs::write(out.join(format!("{name}.sig")), &signature).context("写签名")?;
 
-    let sig_text = std::fs::read_to_string(&sig).context("读签名")?;
     let feed = serde_json::json!({
-        "version": version,
+        "version": VERSION,
         "notes": "",
         "pub_date": time::OffsetDateTime::now_utc()
             .format(&time::format_description::well_known::Rfc3339)
             .unwrap_or_default(),
         "platforms": {
             "windows-x86_64": {
-                "signature": sig_text.trim(),
+                "signature": signature,
                 "url": format!("{NEXUS_BASE}/{name}"),
             }
         }
     });
-    let channel = channel_of(&version);
+    let channel = channel_of(VERSION);
     std::fs::write(
         out.join(format!("{channel}.json")),
         serde_json::to_string_pretty(&feed)?,
@@ -262,11 +288,8 @@ fn publish() -> Result<()> {
     files.sort();
     anyhow::ensure!(!files.is_empty(), "release-feed/ 是空的");
 
-    let channel = channel_of(&conf_version()?);
-    let token = base64::Engine::encode(
-        &base64::engine::general_purpose::STANDARD,
-        format!("{user}:{pass}"),
-    );
+    let channel = channel_of(VERSION);
+    let token = STANDARD.encode(format!("{user}:{pass}"));
     for path in files {
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
         // snapshot.* 文件一律进 snapshots 仓
@@ -291,34 +314,4 @@ fn publish() -> Result<()> {
     }
     println!("全部上传完成");
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn skips_port_held_on_wildcard() {
-        let held = TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
-        let port = held.local_addr().unwrap().port();
-        assert!(!port_free(port));
-        assert_ne!(first_free_port(port, 5), Some(port));
-    }
-
-    #[test]
-    fn skips_port_held_on_loopback() {
-        let held = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let port = held.local_addr().unwrap().port();
-        assert!(!port_free(port));
-    }
-
-    #[test]
-    fn keeps_start_when_free() {
-        let port = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
-        assert_eq!(first_free_port(port, 1), Some(port));
-    }
 }
