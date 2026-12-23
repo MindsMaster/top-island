@@ -13,6 +13,7 @@ pub mod agents;
 pub mod alarm;
 pub mod calendar;
 pub mod clipboard;
+pub mod messages;
 pub mod music;
 pub mod tasks;
 pub mod weather;
