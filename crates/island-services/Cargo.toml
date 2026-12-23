@@ -1,0 +1,49 @@
+[package]
+name = "island-services"
+description = "Top Island background services and state"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+island-core = { path = "../island-core" }
+island-state = { path = "../island-state" }
+island-agents = { path = "../island-agents" }
+island-windows = { path = "../island-windows" }
+island-wechat = { path = "../island-wechat" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+minisign-verify = "0.2"
+semver = "1"
+percent-encoding = "2"
+thiserror = "2"
+ureq = { version = "3", features = ["json", "platform-verifier"] }
+tungstenite = "0.30"
+flate2 = "1"
+winreg = "0.55"
+# implement 宏展开引用此名
+windows-core = "0.61"
+windows = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Media_MediaFoundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_System_Com",
+    "Win32_System_DataExchange",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Kernel",
+    "Win32_System_Memory",
+    "Win32_System_Pipes",
+    "Win32_System_Registry",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[dev-dependencies]
+minisign = "0.7"
+
+[lints]
+workspace = true
