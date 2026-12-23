@@ -9,6 +9,7 @@ use jiff::ZonedDateTime;
 use crate::motion::{Spring, FULL};
 use crate::strings as s;
 
+pub mod weather;
 
 pub const PAGE: (f32, f32) = (480.0, 208.0);
 pub const PAD: f32 = 12.0;
