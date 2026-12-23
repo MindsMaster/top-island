@@ -11,6 +11,7 @@ use crate::strings as s;
 
 pub mod agents;
 pub mod music;
+pub mod tasks;
 pub mod weather;
 
 pub const PAGE: (f32, f32) = (480.0, 208.0);
