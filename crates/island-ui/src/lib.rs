@@ -2,6 +2,7 @@ mod art;
 mod assets;
 mod deck;
 mod halo;
+mod island;
 mod look;
 mod morph;
 mod motion;
@@ -14,6 +15,7 @@ pub mod widgets;
 
 pub use assets::{fonts, Assets};
 pub use deck::set_wheel_lines;
+pub use island::{Hot, Island, WINDOW};
 pub use look::{Lang, Look};
 pub use motion::{set_reduced, Feel, Spring};
 pub use store::{Clock, Store};
