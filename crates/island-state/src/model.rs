@@ -1,0 +1,707 @@
+use island_agents::hub::Phase;
+use island_core::settings::LangPref;
+use island_core::AppSettings;
+use jiff::ZonedDateTime;
+use serde_json::Value;
+
+use crate::agents::{Agents, Capsule};
+use crate::alarm::{self, Alarms};
+use crate::clipboard::{self, Clipboard, Offer, OFFER_MS};
+use crate::message::{Display, Integration, Sound, Update, WechatKey};
+use crate::music::Music;
+use crate::notices::{self, Notices};
+use crate::settings::Setup;
+use crate::tasks::{self, Tasks};
+use crate::tone::{self, Tone};
+use crate::weather::Weather;
+use crate::{planner, Command, Event, Lang};
+
+const UPDATE_MS: i64 = 10_000;
+const FAILED_MS: i64 = 3_000;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Mode {
+    #[default]
+    Still,
+    Quick,
+    Large,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum Page {
+    #[default]
+    Weather,
+    Music,
+    Agents,
+    Tasks,
+    Calendar,
+    Alarm,
+    Clipboard,
+    Messages,
+}
+
+impl Page {
+    pub const ALL: [Self; 8] = [
+        Self::Weather,
+        Self::Music,
+        Self::Agents,
+        Self::Tasks,
+        Self::Calendar,
+        Self::Alarm,
+        Self::Clipboard,
+        Self::Messages,
+    ];
+
+    pub fn index(self) -> usize {
+        self as usize
+    }
+}
+
+/// 岛此刻的样子 由界面写入
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct View {
+    pub mode: Mode,
+    pub hidden: bool,
+    pub page: Page,
+}
+
+/// 占着胶囊的应用
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Owner {
+    Tasks,
+    Messages,
+    Agents,
+    Music,
+    Alarm,
+}
+
+impl Owner {
+    pub fn page(self) -> Page {
+        match self {
+            Self::Tasks => Page::Tasks,
+            Self::Messages => Page::Messages,
+            Self::Agents => Page::Agents,
+            Self::Music => Page::Music,
+            Self::Alarm => Page::Alarm,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Alert {
+    Ringing,
+    Update(String),
+    Offer(Offer),
+    OpenFailed,
+}
+
+impl Alert {
+    fn stays(&self) -> i64 {
+        match self {
+            Self::Ringing => i64::MAX,
+            Self::Update(_) => UPDATE_MS,
+            Self::Offer(_) => OFFER_MS,
+            Self::OpenFailed => FAILED_MS,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Nudge {
+    Waiting,
+    Done,
+    Alert,
+}
+
+#[derive(Debug)]
+pub struct Model {
+    pub settings: AppSettings,
+    pub tasks: Tasks,
+    pub alarms: Alarms,
+    pub agents: Agents,
+    pub notices: Notices,
+    pub music: Music,
+    pub clipboard: Clipboard,
+    pub weather: Weather,
+    pub integrations: Vec<Integration>,
+    pub displays: Vec<Display>,
+    pub wechat: WechatKey,
+    pub update: Update,
+    pub setup: Setup,
+    pub view: View,
+    system: Lang,
+    alert: Option<Alert>,
+    alert_due: Option<i64>,
+    rang: bool,
+}
+
+impl Model {
+    pub fn load(
+        settings: AppSettings,
+        saved: impl Fn(&str) -> Option<Value>,
+        system: Lang,
+        now: i64,
+        out: &mut Vec<Command>,
+    ) -> Self {
+        let lang = pick(&settings, system);
+        let get = |key: &str| saved(key);
+        out.push(Command::Sounds);
+        if settings.diagnostics.clipboard_poll {
+            out.push(Command::ReadClipboard);
+        }
+        Self {
+            tasks: Tasks::load(get(tasks::KEY).as_ref(), get(tasks::VIEW_KEY).as_ref()),
+            alarms: Alarms::load(get(alarm::KEY).as_ref()),
+            agents: Agents::default(),
+            notices: Notices::load(get(notices::KEY).as_ref()),
+            music: Music::default(),
+            clipboard: Clipboard::load(
+                get(clipboard::KEY).as_ref(),
+                get(clipboard::PINNED_KEY).as_ref(),
+            ),
+            weather: Weather::new(&settings.weather, lang, now, out),
+            integrations: Vec::new(),
+            displays: Vec::new(),
+            wechat: WechatKey::Missing,
+            update: Update::Idle,
+            setup: Setup::default(),
+            view: View::default(),
+            system,
+            alert: None,
+            alert_due: None,
+            rang: false,
+            settings,
+        }
+    }
+
+    pub fn lang(&self) -> Lang {
+        pick(&self.settings, self.system)
+    }
+
+    pub fn change(&mut self, edit: impl FnOnce(&mut AppSettings), out: &mut Vec<Command>) {
+        let mut next = self.settings.clone();
+        edit(&mut next);
+        if next != self.settings {
+            out.push(Command::SaveSettings(Box::new(next.clone())));
+            self.adopt(next, out);
+        }
+    }
+
+    fn adopt(&mut self, settings: AppSettings, out: &mut Vec<Command>) {
+        let playback = settings.diagnostics.music_poll;
+        if playback != self.settings.diagnostics.music_poll {
+            self.music.switch(playback);
+        }
+        self.settings = settings;
+        let lang = self.lang();
+        self.weather.configure(&self.settings.weather, lang, out);
+    }
+
+    pub fn receive(&mut self, event: Event, now: &ZonedDateTime, out: &mut Vec<Command>) {
+        let ms = now.timestamp().as_millisecond();
+        self.setup.hear(&event, self.agents.tools(), ms);
+        match event {
+            Event::Music(_) if !self.settings.diagnostics.music_poll => {}
+            Event::Music(state) => self.music.take(state, ms, out),
+            Event::Lyrics(id, data) => self.music.set_lyrics(&id, data),
+            Event::Image(key, bytes) => {
+                self.music.set_cover(&key, bytes.clone(), ms);
+                self.notices.set_image(&key, bytes, out);
+            }
+            Event::Integrations(list) => self.integrations = list,
+            Event::Notifications(batch) => {
+                let popup = self.settings.notifications.popup;
+                self.notices.take(batch, popup, ms, out);
+            }
+            Event::Clipboard(clip) => {
+                let lang = self.lang();
+                if let Some(offer) = self.clipboard.take(clip, lang, ms, out) {
+                    self.warn(Alert::Offer(offer));
+                }
+            }
+            Event::AgentSessions(list) => self.agents.set_sessions(list, ms),
+            Event::AgentTools(tools) => self.agents.set_tools(tools, ms),
+            Event::Planner(call) => {
+                let edits = planner::answer(&call, &mut self.tasks, &mut self.alarms, now, out);
+                self.agents.record(&call.source, edits, ms);
+            }
+            Event::Weather(reply) => self.weather.take(reply, ms, out),
+            Event::Displays(list) => self.displays = list,
+            Event::Sounds(list) => self.alarms.set_system(list),
+            Event::SoundPicked(sound) => self.pick_sound(sound, out),
+            // 改任一设置都会再报一次有无密钥
+            Event::WechatKey(WechatKey::Missing)
+                if matches!(self.wechat, WechatKey::Working | WechatKey::Failed(_)) => {}
+            Event::WechatKey(key) => self.wechat = key,
+            Event::Update(update) => {
+                if let Update::Ready(version) = &update {
+                    if self.update != update {
+                        self.warn(Alert::Update(version.clone()));
+                    }
+                }
+                self.update = update;
+            }
+            Event::Failed(Command::Activate { .. }, _) => self.warn(Alert::OpenFailed),
+            Event::Cities(..) | Event::Failed(..) => {}
+        }
+        self.settle(ms, out);
+    }
+
+    fn pick_sound(&mut self, sound: Option<Sound>, out: &mut Vec<Command>) {
+        if let Some(sound) = sound {
+            self.alarms.set_sound(sound, out);
+        }
+    }
+
+    pub fn update_ready(&self) -> bool {
+        matches!(self.update, Update::Ready(_))
+    }
+
+    /// 响铃时来的普通提示直接丢掉
+    fn warn(&mut self, alert: Alert) {
+        if self.alarms.ringing.is_none() {
+            self.alert = Some(alert);
+            self.alert_due = None;
+        }
+    }
+
+    pub fn dismiss(&mut self) {
+        self.alert = None;
+        self.alert_due = None;
+    }
+
+    pub fn alert(&self) -> Option<&Alert> {
+        if self.alarms.ringing.is_some() {
+            return Some(&Alert::Ringing);
+        }
+        let open = self.view.mode != Mode::Large && !self.view.hidden;
+        self.alert.as_ref().filter(|_| open)
+    }
+
+    pub fn owner(&self, now: i64) -> Option<Owner> {
+        if self.view.mode == Mode::Large || self.alert().is_some() {
+            return None;
+        }
+        let playing = self.music.showing();
+        if self.tasks.reminder().is_some() {
+            Some(Owner::Tasks)
+        } else if self.notices.popup.is_some() {
+            Some(Owner::Messages)
+        } else if self.agents.wants_capsule(self.view.hidden, playing, now) {
+            Some(Owner::Agents)
+        } else if playing {
+            Some(Owner::Music)
+        } else if self.alarms.countdown.is_some() {
+            Some(Owner::Alarm)
+        } else {
+            None
+        }
+    }
+
+    /// 悬停时不让位给悬停条
+    pub fn holds(&self, owner: Owner, now: i64) -> bool {
+        match owner {
+            Owner::Tasks | Owner::Messages => true,
+            Owner::Agents => match self.agents.capsule(self.view.hidden, now) {
+                Some(Capsule::Edit(_)) => true,
+                Some(Capsule::Session(s)) => s.phase == Phase::Waiting,
+                _ => false,
+            },
+            Owner::Music | Owner::Alarm => false,
+        }
+    }
+
+    pub fn urgent(&self) -> bool {
+        self.tasks.reminder().is_some() || self.agents.waiting().is_some()
+    }
+
+    pub fn nudge(&self, now: i64) -> Option<Nudge> {
+        if self.alert().is_some() {
+            return Some(Nudge::Alert);
+        }
+        if self.owner(now) != Some(Owner::Agents) {
+            return None;
+        }
+        match self.agents.capsule(self.view.hidden, now)? {
+            Capsule::Linked(_) => Some(Nudge::Done),
+            Capsule::Edit(_) => None,
+            Capsule::Session(s) => match s.phase {
+                Phase::Waiting => Some(Nudge::Waiting),
+                Phase::Idle => Some(Nudge::Done),
+                Phase::Working => None,
+            },
+        }
+    }
+
+    pub fn running(&self, page: Page, now: i64) -> Option<Tone> {
+        match page {
+            Page::Music => self.music.showing().then(|| self.music_tone()),
+            Page::Agents => self.agents.lead(now).map(|s| tone::phase(s.phase)),
+            Page::Alarm => self.alarms.countdown.is_some().then_some(tone::TIMER),
+            _ => None,
+        }
+    }
+
+    pub fn companions(&self, owner: Option<Owner>, now: i64) -> Vec<Tone> {
+        if matches!(owner, Some(Owner::Tasks | Owner::Messages)) {
+            return Vec::new();
+        }
+        [Owner::Music, Owner::Agents, Owner::Alarm]
+            .into_iter()
+            .filter(|o| Some(*o) != owner)
+            .filter_map(|o| self.running(o.page(), now))
+            .take(2)
+            .collect()
+    }
+
+    fn music_tone(&self) -> Tone {
+        self.music.tone.unwrap_or(tone::NEUTRAL)
+    }
+
+    pub fn page_tone(&self, page: Page, now: i64, hour: i8) -> Tone {
+        match page {
+            Page::Weather => tone::sky(self.weather.kind, self.weather.is_night(hour)),
+            Page::Music => self.music_tone(),
+            Page::Agents => {
+                let hero = self.agents.hero(now);
+                hero.map_or(tone::WORKING, |s| tone::phase(s.phase))
+            }
+            Page::Alarm => tone::TIMER,
+            _ => tone::NEUTRAL,
+        }
+    }
+
+    pub fn tone(&self, now: i64, hour: i8) -> Tone {
+        if self.alert().is_some() {
+            return tone::WAITING;
+        }
+        if self.view.mode == Mode::Large {
+            return self.page_tone(self.view.page, now, hour);
+        }
+        match self.owner(now) {
+            Some(Owner::Agents) => match self.agents.capsule(self.view.hidden, now) {
+                Some(Capsule::Linked(_)) => tone::DONE,
+                Some(Capsule::Session(s)) => tone::phase(s.phase),
+                _ => tone::NEUTRAL,
+            },
+            Some(owner) => self.page_tone(owner.page(), now, hour),
+            None => tone::NEUTRAL,
+        }
+    }
+
+    pub fn next(&self, now: &ZonedDateTime) -> i64 {
+        let ms = now.timestamp().as_millisecond();
+        let minute = ms - ms.rem_euclid(60_000) + 60_000;
+        let second = self.alarms.countdown.filter(|c| !c.paused()).map(|_| {
+            let left = self.alarms.left(now);
+            ms + (left - 1).rem_euclid(1000) + 1
+        });
+        [
+            self.tasks.next(now),
+            self.alarms.next(now),
+            self.agents.next(ms),
+            self.notices.next(),
+            self.music.next(ms),
+            self.setup.next(),
+            self.alert_due,
+            second,
+        ]
+        .into_iter()
+        .flatten()
+        .chain([self.weather.next(), minute])
+        .min()
+        .unwrap_or(minute)
+        .max(ms + 1)
+    }
+
+    pub fn tick(&mut self, now: &ZonedDateTime, out: &mut Vec<Command>) {
+        let ms = now.timestamp().as_millisecond();
+        self.tasks.tick(now, out);
+        self.alarms.tick(now, out);
+        self.agents.tick(ms);
+        self.notices.tick(ms);
+        self.music.tick(ms, out);
+        self.weather.tick(ms, out);
+        self.setup.tick(ms);
+        if self.alert_due.is_some_and(|at| at <= ms) {
+            self.dismiss();
+        }
+        self.settle(ms, out);
+    }
+
+    /// 改动后须调用
+    pub fn settle(&mut self, now: i64, out: &mut Vec<Command>) {
+        let ringing = self.alarms.ringing.is_some();
+        if ringing != self.rang {
+            self.rang = ringing;
+            self.music.ring(ringing, now, out);
+        }
+        if ringing {
+            self.dismiss();
+        }
+        let reading = self.view.mode == Mode::Large && self.view.page == Page::Messages;
+        self.notices.view(reading, out);
+        if self.view.mode != Mode::Large {
+            self.agents.selected = None;
+        }
+
+        self.alert_due = match self.alert() {
+            Some(Alert::Ringing) | None => None,
+            Some(alert) => {
+                let last = now + alert.stays();
+                Some(self.alert_due.map_or(last, |at| at.min(last)))
+            }
+        };
+        let owner = self.owner(now).filter(|_| !self.view.hidden);
+        self.notices.show_popup(owner == Some(Owner::Messages), now);
+        let edit = owner == Some(Owner::Agents)
+            && matches!(self.agents.capsule(false, now), Some(Capsule::Edit(_)));
+        let hovered = self.view.mode == Mode::Quick;
+        self.agents.set_edit_shown(edit, hovered, now);
+    }
+}
+
+fn pick(settings: &AppSettings, system: Lang) -> Lang {
+    match settings.lang {
+        LangPref::Auto => system,
+        LangPref::ZhCn => Lang::Zh,
+        LangPref::EnUs => Lang::En,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use island_agents::{AgentSession, AgentTool};
+    use island_core::{MusicState, NotificationItem};
+    use jiff::civil::DateTime;
+    use jiff::tz::TimeZone;
+    use serde_json::json;
+
+    use super::*;
+    use crate::message::Clip;
+
+    fn at(text: &str) -> ZonedDateTime {
+        let time: DateTime = text.parse().unwrap();
+        TimeZone::UTC.to_zoned_datetime(time).unwrap()
+    }
+
+    fn start() -> ZonedDateTime {
+        at("2026-12-23T09:00:00")
+    }
+
+    fn ms(now: &ZonedDateTime) -> i64 {
+        now.timestamp().as_millisecond()
+    }
+
+    fn later(by: i64) -> ZonedDateTime {
+        let at = jiff::Timestamp::from_millisecond(ms(&start()) + by).unwrap();
+        at.to_zoned_datetime(TimeZone::UTC)
+    }
+
+    fn model(saved: Value) -> Model {
+        let get = |key: &str| saved.get(key).cloned();
+        let settings = AppSettings::default();
+        Model::load(settings, get, Lang::Zh, ms(&start()), &mut vec![])
+    }
+
+    fn empty() -> Model {
+        model(json!({}))
+    }
+
+    fn give(m: &mut Model, event: Event, now: &ZonedDateTime) -> Vec<Command> {
+        let mut out = vec![];
+        m.receive(event, now, &mut out);
+        out
+    }
+
+    fn show(m: &mut Model, mode: Mode, hidden: bool, now: &ZonedDateTime) {
+        m.view = View {
+            mode,
+            hidden,
+            ..m.view
+        };
+        m.settle(ms(now), &mut vec![]);
+    }
+
+    fn song() -> Event {
+        Event::Music(MusicState {
+            track: Some("晴天".into()),
+            is_playing: true,
+            ..Default::default()
+        })
+    }
+
+    fn notice() -> Event {
+        Event::Notifications(vec![NotificationItem {
+            id: 1,
+            arrival: 1,
+            app: "微信".into(),
+            ..Default::default()
+        }])
+    }
+
+    fn session(phase: Phase) -> Event {
+        Event::AgentSessions(vec![AgentSession {
+            id: 1,
+            project: "top-island".into(),
+            phase,
+            active_at: ms(&start()),
+            ..Default::default()
+        }])
+    }
+
+    fn link(m: &mut Model, now: &ZonedDateTime) {
+        give(m, Event::AgentTools(vec![]), now);
+        let tool = AgentTool {
+            id: "claude".into(),
+            name: "Claude Code".into(),
+            online: true,
+        };
+        give(m, Event::AgentTools(vec![tool]), now);
+    }
+
+    #[test]
+    fn capsule_goes_to_the_most_pressing() {
+        let now = start();
+        let mut m = model(json!({ "tasks": [
+            { "id": "a", "text": "a", "due_time": "2026-12-23T09:00:00" }
+        ] }));
+        let owner = |m: &Model| m.owner(ms(&now));
+        assert_eq!(owner(&m), None);
+        m.alarms.start(&now);
+        assert_eq!(owner(&m), Some(Owner::Alarm));
+        give(&mut m, song(), &now);
+        assert_eq!(owner(&m), Some(Owner::Music));
+        give(&mut m, session(Phase::Waiting), &now);
+        assert_eq!(owner(&m), Some(Owner::Agents));
+        give(&mut m, notice(), &now);
+        assert_eq!(owner(&m), Some(Owner::Messages));
+        m.tick(&now, &mut vec![]);
+        assert_eq!(owner(&m), Some(Owner::Tasks));
+        assert!(m.urgent() && m.companions(owner(&m), ms(&now)).is_empty());
+        show(&mut m, Mode::Large, false, &now);
+        assert_eq!(owner(&m), None);
+    }
+
+    #[test]
+    fn hover_keeps_only_what_needs_the_user() {
+        let now = start();
+        let mut m = empty();
+        assert!(!m.holds(Owner::Music, 0) && m.holds(Owner::Messages, 0));
+        give(&mut m, session(Phase::Working), &now);
+        assert!(!m.holds(Owner::Agents, ms(&now)));
+        give(&mut m, session(Phase::Waiting), &now);
+        assert!(m.holds(Owner::Agents, ms(&now)));
+    }
+
+    #[test]
+    fn a_new_tool_shows_for_six_seconds() {
+        let mut m = empty();
+        link(&mut m, &start());
+        assert_eq!(m.owner(ms(&start())), Some(Owner::Agents));
+        assert_eq!(m.nudge(ms(&start())), Some(Nudge::Done));
+        assert_eq!(m.tone(ms(&start()), 9), tone::DONE);
+        m.tick(&later(2_400), &mut vec![]);
+        assert_eq!(m.next(&later(2_400)), ms(&later(6_000)));
+        m.tick(&later(5_999), &mut vec![]);
+        assert!(m.owner(ms(&later(5_999))).is_some());
+        m.tick(&later(6_000), &mut vec![]);
+        assert_eq!(m.owner(ms(&later(6_000))), None);
+    }
+
+    #[test]
+    fn alert_time_counts_only_while_visible() {
+        let mut m = empty();
+        show(&mut m, Mode::Large, false, &start());
+        let link = Event::Clipboard(Clip::Text("https://example.com".into()));
+        give(&mut m, link, &start());
+        assert_eq!(m.alert(), None);
+        show(&mut m, Mode::Still, false, &later(60_000));
+        assert!(matches!(m.alert(), Some(Alert::Offer(_))));
+        m.tick(&later(65_999), &mut vec![]);
+        assert!(m.alert().is_some());
+        m.tick(&later(66_000), &mut vec![]);
+        assert_eq!(m.alert(), None);
+    }
+
+    #[test]
+    fn an_alert_leaves_even_if_the_clock_is_set_back() {
+        let mut m = empty();
+        let link = Event::Clipboard(Clip::Text("https://example.com".into()));
+        give(&mut m, link, &start());
+        m.tick(&later(-3_600_000), &mut vec![]);
+        m.tick(&later(-3_600_000 + OFFER_MS), &mut vec![]);
+        assert_eq!(m.alert(), None);
+    }
+
+    #[test]
+    fn playback_leaves_and_returns_with_its_setting() {
+        let mut m = empty();
+        give(&mut m, song(), &start());
+        let turn = |m: &mut Model, on| {
+            m.change(|s| s.diagnostics.music_poll = on, &mut vec![]);
+            m.tick(&later(1), &mut vec![]);
+            m.owner(ms(&later(1)))
+        };
+        assert_eq!(turn(&mut m, false), None);
+        give(&mut m, song(), &start());
+        assert_eq!(m.owner(ms(&start())), None);
+        assert_eq!(turn(&mut m, true), Some(Owner::Music));
+    }
+
+    #[test]
+    fn ringing_covers_everything_and_drops_other_alerts() {
+        let mut m = empty();
+        give(&mut m, song(), &start());
+        m.alarms.set_minutes(1);
+        m.alarms.start(&start());
+        show(&mut m, Mode::Large, false, &start());
+        let mut out = vec![];
+        m.tick(&later(60_000), &mut out);
+        assert_eq!(m.alert(), Some(&Alert::Ringing));
+        assert!(!m.music.playing);
+        let failed = Command::Activate {
+            aumid: String::new(),
+            launch: String::new(),
+            kind: String::new(),
+        };
+        give(&mut m, Event::Failed(failed, String::new()), &later(61_000));
+        m.alarms.stop(&mut out);
+        m.view.mode = Mode::Still;
+        m.settle(ms(&later(62_000)), &mut out);
+        assert_eq!(m.alert(), None);
+        assert!(m.music.playing);
+    }
+
+    #[test]
+    fn opening_messages_clears_the_popup() {
+        let mut m = empty();
+        give(&mut m, notice(), &start());
+        assert!(m.notices.unseen && m.notices.popup.is_some());
+        m.view.page = Page::Messages;
+        show(&mut m, Mode::Large, false, &start());
+        assert!(!m.notices.unseen && m.notices.popup.is_none());
+    }
+
+    #[test]
+    fn a_running_timer_wakes_on_each_second_shown() {
+        let mut m = empty();
+        m.alarms.start(&start());
+        let next = m.next(&later(250));
+        let before = m.alarms.digits(&later(next - ms(&start()) - 1));
+        let after = m.alarms.digits(&later(next - ms(&start())));
+        assert_ne!(before, after);
+        m.alarms.pause(&later(300));
+        assert_eq!(m.next(&later(300)), ms(&later(60_000)));
+    }
+
+    #[test]
+    fn switching_a_setting_saves_once() {
+        let mut m = empty();
+        let mut out = vec![];
+        m.change(|s| s.lang = LangPref::EnUs, &mut out);
+        m.change(|s| s.lang = LangPref::EnUs, &mut out);
+        assert!(matches!(&out[..], [Command::SaveSettings(_)]));
+        assert_eq!(m.lang(), Lang::En);
+    }
+}
