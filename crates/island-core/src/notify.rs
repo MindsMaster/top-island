@@ -1,6 +1,5 @@
 use serde::{Deserialize, Serialize};
 
-/// 与 src/platform/types.ts 的 NotificationItem 一一对应
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NotificationItem {

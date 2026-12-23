@@ -6,8 +6,6 @@ use crate::settings::WeatherCity;
 #[serde(rename_all = "camelCase")]
 pub struct IpCityInfo {
     pub city: String,
-    pub region_name: String,
-    pub country: String,
     pub lat: Option<f64>,
     pub lon: Option<f64>,
 }
@@ -34,7 +32,7 @@ pub fn msn_api_key(bundle: &str) -> Option<&str> {
     (!key.is_empty() && key.bytes().all(|b| b.is_ascii_alphanumeric())).then_some(key)
 }
 
-/// 多语言名如 "东京都/東京都" "华盛顿州;華盛頓州" 取第一个
+/// 多语言名用斜杠或分号隔开
 fn first_variant(s: &str) -> &str {
     s.split([';', '/']).next().unwrap_or(s).trim()
 }
