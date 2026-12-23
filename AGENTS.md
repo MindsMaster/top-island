@@ -65,9 +65,9 @@
 
 已经是目标状态的文件：
 
-- `src/modules/notifications/store.ts`
-- `src/modules/notifications/Capsule.vue`
-- `src-tauri/src/ipc/notify.rs`
+- `crates/island-state/src/notices.rs`
+- `crates/island-ui/src/pages/messages/capsule.rs`
+- `crates/island-services/src/dispatch.rs`
 - `crates/island-windows/src/activate.rs`
 
 新写代码照着它们的手感。
@@ -114,7 +114,7 @@ fix(update): 在 install 前增加 confirm 弹窗并移除自动 restart 调用
 
 # 验证
 
-交付前跑全套检查：`pnpm typecheck && pnpm lint && pnpm test && pnpm build && cargo check --workspace`。格式化用 `pnpm format`，不手调格式。
+交付前跑全套检查：`cargo fmt --all --check && cargo clippy --workspace --all-targets && cargo test --workspace && cargo test -p island-ui --features headless`。格式化用 `cargo fmt --all`，不手调格式。
 
 本地环境编不了的部分，只做可静态证明的改动，并在交付时明确说明哪些未编译、未运行。测试失败照实报告并附输出，不说"应该没问题"。
 

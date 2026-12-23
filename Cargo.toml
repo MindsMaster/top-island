@@ -1,9 +1,16 @@
 [workspace]
 resolver = "2"
-members = ["crates/island-core", "crates/island-windows", "crates/island-wechat", "crates/island-cloudmusic-bridge", "crates/island-kugou-bridge", "src-tauri", "xtask"]
+members = [
+    "crates/island-cloudmusic-bridge",
+    "crates/island-core",
+    "crates/island-kugou-bridge",
+    "crates/island-wechat",
+    "crates/island-windows",
+    "xtask",
+]
 
 [workspace.package]
-version = "0.0.1"
+version = "0.1.0"
 edition = "2021"
 
 [workspace.lints.rust]
@@ -14,3 +21,13 @@ missing_debug_implementations = "warn"
 opt-level = 3
 lto = "fat"
 codegen-units = 1
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.debugging]
+inherits = "dev"
+debug = true

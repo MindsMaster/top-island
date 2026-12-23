@@ -1,10 +1,6 @@
-node_modules/
-dist/
 release/
 release-feed/
 /target/
-src-tauri/target/
-src-tauri/gen/
 .archive/
 native/**/bin/
 native/**/obj/

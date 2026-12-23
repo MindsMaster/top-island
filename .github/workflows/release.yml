@@ -21,35 +21,22 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - name: Rust toolchain
+        run: rustup toolchain install --no-self-update
+
       - name: Check tag and changelog
         if: github.ref_type == 'tag'
         shell: bash
         run: |
-          version=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "top-island-gpui").version')
           if [ "v$version" != "$GITHUB_REF_NAME" ]; then
-            echo "::error::tag $GITHUB_REF_NAME 与 tauri.conf.json 版本 $version 不一致"
+            echo "::error::tag $GITHUB_REF_NAME 与工作区版本 $version 不一致"
             exit 1
           fi
           if ! grep -q "^## $version " CHANGELOG.md; then
             echo "::error::CHANGELOG.md 缺少 $version 一节"
             exit 1
           fi
-
-      - uses: pnpm/action-setup@v6
-        with:
-          version: 12
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: pnpm
-
-      - run: pnpm install --frozen-lockfile
-      # tauri build 未配置 beforeBuildCommand
-      - run: pnpm build
-
-      - name: Rust toolchain
-        run: rustup toolchain install --no-self-update
 
       - name: Write updater key
         shell: pwsh

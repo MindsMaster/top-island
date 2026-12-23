@@ -14,34 +14,28 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  web:
+  ui:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 60
     env:
+      CARGO_TERM_COLOR: always
       # 绕开 msvc 主机工具链锁定
       RUSTUP_TOOLCHAIN: stable
     steps:
       - uses: actions/checkout@v7
 
-      - uses: pnpm/action-setup@v6
-        with:
-          version: 12
+      - run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy --no-self-update
 
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: pnpm
+      # 界面测试用软件显卡画图
+      - run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers libxkbcommon-x11-dev libx11-xcb-dev libfontconfig-dev
 
-      - run: rustup toolchain install stable --profile minimal --component rustfmt --no-self-update
+      - uses: Swatinem/rust-cache@v2
 
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm format:check
-      - run: pnpm typecheck
-      - run: pnpm lint
-      - run: pnpm test
-      - run: pnpm build
+      - run: cargo fmt --all --check
+      - run: cargo clippy -p island-state -p island-ui --features island-ui/headless --all-targets -- -D warnings
+      - run: cargo test -p island-core -p island-state -p island-ui --features island-ui/headless
 
-  rust:
+  windows:
     # rust-toolchain.toml 锁定 msvc 工具链
     runs-on: windows-latest
     timeout-minutes: 60
@@ -50,23 +44,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: pnpm/action-setup@v6
-        with:
-          version: 12
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: pnpm
-
-      - run: pnpm install --frozen-lockfile
-      # tauri 上下文宏要求 dist/renderer 已存在
-      - run: pnpm build
-
       - name: Rust toolchain
         run: rustup toolchain install --no-self-update
 
       - uses: Swatinem/rust-cache@v2
 
+      - run: cargo xtask bridge
       - run: cargo check --workspace --all-targets
       - run: cargo test --workspace
