@@ -12,6 +12,7 @@ use crate::strings as s;
 pub mod agents;
 pub mod alarm;
 pub mod calendar;
+pub mod clipboard;
 pub mod music;
 pub mod tasks;
 pub mod weather;
