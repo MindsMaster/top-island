@@ -363,11 +363,13 @@ impl Hand {
             }
             5 => self.go(FAR),
             6 => {
-                let x = self.dice.within(325.0, 375.0);
+                let middle = WINDOW.width / 2.0;
+                let x = self.dice.within(middle - 25.0, middle + 25.0);
                 self.go(point(x, px(1.0)));
             }
             7 => {
-                let x = self.dice.within(170.0, 530.0);
+                let middle = WINDOW.width / 2.0;
+                let x = self.dice.within(middle - 180.0, middle + 180.0);
                 self.go(point(x, px(30.0)));
             }
             8..=10 => {

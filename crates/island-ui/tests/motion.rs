@@ -144,7 +144,10 @@ fn a_flying_time_fades_when_nothing_takes_it() {
     let at = s.center("pill");
     s.point_to(at);
     s.run(144);
-    let area = Bounds::new(point(px(270.0), px(14.0)), gpui::size(px(160.0), px(32.0)));
+    let area = Bounds::centered_at(
+        point(px(WINDOW.width / 2.0), px(30.0)),
+        gpui::size(px(160.0), px(32.0)),
+    );
     let before = ink(&mut s, area);
     assert!(before > 20, "{before}");
     s.click(at);
@@ -522,7 +525,10 @@ fn a_long_alert_reads_out_under_the_pointer() {
     let at = s.center("pill");
     let words = |s: &mut Stage| -> Vec<_> {
         let shot = s.shot().unwrap();
-        (230..420).map(|x| *shot.get_pixel(x, 30)).collect()
+        let middle = WINDOW.width as u32 / 2;
+        (middle - 120..middle + 70)
+            .map(|x| *shot.get_pixel(x, 30))
+            .collect()
     };
     s.point_to(at);
     s.run(350);
