@@ -685,6 +685,17 @@ mod tests {
     }
 
     #[test]
+    fn a_notice_read_on_the_page_does_not_pop_up_later() {
+        let mut m = empty();
+        m.view.page = Page::Messages;
+        show(&mut m, Mode::Large, false, &start());
+        give(&mut m, notice(), &start());
+        show(&mut m, Mode::Still, false, &later(1_000));
+        assert_eq!(m.notices.items.len(), 1);
+        assert!(!m.notices.unseen && m.notices.popup.is_none());
+    }
+
+    #[test]
     fn a_running_timer_wakes_on_each_second_shown() {
         let mut m = empty();
         m.alarms.start(&start());

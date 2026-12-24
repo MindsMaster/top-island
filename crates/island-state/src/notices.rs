@@ -190,7 +190,7 @@ impl Notices {
             .sort_by_key(|n| std::cmp::Reverse(n.item.arrival));
         self.items.truncate(MAX_ITEMS);
         self.unseen = !self.viewing;
-        if popup {
+        if popup && !self.viewing {
             request(&mut self.images, &first, out);
             self.popup = Some(first);
             self.dismiss_at = now + POPUP_MS;
