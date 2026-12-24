@@ -15,8 +15,9 @@ pub fn load() -> AppSettings {
 pub fn save(settings: &AppSettings) -> AppResult<()> {
     let value = serde_json::to_value(settings)
         .map_err(|e| AppError::new(format!("error.io: 序列化设置: {e}")))?;
-    persist::set(KEY, merged(persist::get(KEY).unwrap_or_default(), value))?;
-    apply(settings)
+    let saved = persist::set(KEY, merged(persist::get(KEY).unwrap_or_default(), value));
+    apply(settings)?;
+    saved
 }
 
 /// 不认识的旧字段原样留下
