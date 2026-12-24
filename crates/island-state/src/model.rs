@@ -188,9 +188,8 @@ impl Model {
     }
 
     fn adopt(&mut self, settings: AppSettings, out: &mut Vec<Command>) {
-        let playback = settings.diagnostics.music_poll;
-        if playback != self.settings.diagnostics.music_poll {
-            self.music.switch(playback);
+        if !settings.diagnostics.music_poll {
+            self.music = Music::default();
         }
         self.settings = settings;
         let lang = self.lang();
@@ -646,7 +645,9 @@ mod tests {
         assert_eq!(turn(&mut m, false), None);
         give(&mut m, song(), &start());
         assert_eq!(m.owner(ms(&start())), None);
-        assert_eq!(turn(&mut m, true), Some(Owner::Music));
+        assert_eq!(turn(&mut m, true), None);
+        give(&mut m, song(), &later(2));
+        assert_eq!(m.owner(ms(&later(2))), Some(Owner::Music));
     }
 
     #[test]

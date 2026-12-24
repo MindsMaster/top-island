@@ -162,18 +162,6 @@ impl Music {
         }
     }
 
-    pub fn switch(&mut self, on: bool) {
-        if on {
-            // 推送去重 重开后不会再推
-            self.recheck_at = Some(0);
-        } else {
-            *self = Self {
-                last: self.last.take(),
-                ..Self::default()
-            };
-        }
-    }
-
     fn clear(&mut self) {
         *self = Self {
             scrub: self.scrub,
