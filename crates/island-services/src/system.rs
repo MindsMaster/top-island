@@ -108,7 +108,7 @@ pub fn open_external(address: &str) -> AppResult<()> {
     match Target::of(address) {
         Target::Web => open(address, None),
         Target::File(path) if !Path::new(&path).exists() => {
-            Err(AppError::new(format!("error.not_found: {path}")))
+            Err(AppError::new("error.not_found: 文件不存在"))
         }
         Target::File(path) if is_program(&path) && !Path::new(&path).is_dir() => {
             open("explorer.exe", Some(&format!("/select,\"{path}\"")))
@@ -218,6 +218,12 @@ mod tests {
             Target::File(path.clone())
         );
         std::fs::remove_file(&file).ok();
+    }
+
+    #[test]
+    fn missing_file_is_told_without_its_path() {
+        let e = open_external(r"C:\top-island-none\私人.txt").unwrap_err();
+        assert_eq!(e.to_string(), "error.not_found: 文件不存在");
     }
 
     #[test]

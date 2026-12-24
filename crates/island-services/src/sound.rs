@@ -133,7 +133,7 @@ fn play_orders(rx: &Receiver<Order>, over: &Sender<Order>) {
             match Playing::start(&path, looped, watch) {
                 Ok(started) => playing = Some(started),
                 Err(e) => {
-                    eprintln!("[sound] 播放 {path} 失败: {e}");
+                    eprintln!("[sound] 播放失败: {e}");
                     if looped {
                         next = stand_in(list_default_sounds(), &path);
                     }
