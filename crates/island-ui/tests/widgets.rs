@@ -1131,6 +1131,54 @@ fn long_text_reads_out_then_returns() {
 }
 
 #[test]
+fn long_text_starts_over_when_the_words_change() {
+    let words = |open: bool| {
+        let mut r = panel(|p, _| {
+            let text = if p.open {
+                "把旧版本存档迁移到新的格式"
+            } else {
+                "整理照片备份到移动硬盘"
+            };
+            div()
+                .w(px(100.0))
+                .debug_selector(|| "box".into())
+                .child(LongText::new("long", text))
+        });
+        r.change(|p, _, _| p.open = open);
+        r.settle();
+        r
+    };
+    let mut fresh = words(true);
+    let rest = fresh.shot().unwrap();
+    let at = fresh.center("box");
+    fresh.point_to(at);
+    fresh.run(3000);
+    let end = fresh.shot().unwrap();
+
+    let mut r = words(false);
+    r.point_to(at);
+    r.run(3000);
+    r.change(|p, _, _| p.open = true);
+    r.run(300);
+    assert!(r.shot().unwrap() == rest);
+    r.run(3000);
+    assert!(r.shot().unwrap() == end);
+    assert!(!r.wants_frame());
+}
+
+#[test]
+fn long_text_keeps_its_tail_on_one_line() {
+    let draw = |tail: &'static str| {
+        let mut r = panel(move |_, _| {
+            let text = LongText::new("long", "末班车窗").tail(tail, gpui::white());
+            div().w(px(300.0)).child(text)
+        });
+        r.shot().unwrap()
+    };
+    assert!(draw("南湖\n站台") == draw("南湖 站台"));
+}
+
+#[test]
 fn blurred_input_asks_for_no_frames() {
     let mut r = form(|i| i);
     r.write("abc");

@@ -23,7 +23,10 @@ pub struct LongText {
     play: Option<bool>,
 }
 
+type Words = (SharedString, Option<SharedString>);
+
 struct State {
+    words: Words,
     hovered: bool,
     view: f32,
     from: f32,
@@ -58,6 +61,13 @@ impl State {
         self.start = now;
     }
 
+    fn restart(&mut self, words: Words, width: f32, cx: &mut Context<Self>) {
+        self.words = words;
+        (self.from, self.to) = (0.0, 0.0);
+        let inside = std::mem::take(&mut self.hovered);
+        self.hover(inside, width, cx);
+    }
+
     fn hover(&mut self, inside: bool, width: f32, cx: &mut Context<Self>) {
         if self.hovered == inside {
             return;
@@ -83,19 +93,23 @@ impl State {
     }
 }
 
+/// 单行排版遇换行会崩
+fn flat(text: impl Into<SharedString>) -> SharedString {
+    text.into().replace(['\n', '\r'], " ").into()
+}
+
 impl LongText {
     pub fn new(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Self {
         Self {
             id: id.into(),
-            // 单行排版遇换行会崩
-            text: text.into().replace(['\n', '\r'], " ").into(),
+            text: flat(text),
             tail: None,
             play: None,
         }
     }
 
     pub fn tail(mut self, text: impl Into<SharedString>, color: Hsla) -> Self {
-        self.tail = Some((text.into(), color));
+        self.tail = Some((flat(text), color));
         self
     }
 
@@ -109,7 +123,9 @@ impl LongText {
 impl RenderOnce for LongText {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let now = cx.background_executor().now();
+        let words = (self.text.clone(), self.tail.as_ref().map(|t| t.0.clone()));
         let state = window.use_keyed_state((self.id.clone(), "at"), cx, |_, _| State {
+            words: words.clone(),
             hovered: false,
             view: 0.0,
             from: 0.0,
@@ -122,6 +138,9 @@ impl RenderOnce for LongText {
         });
         let width = text_width(&self.text, window) + rest;
         let at = state.update(cx, |state, cx| {
+            if state.words != words {
+                state.restart(words, width, cx);
+            }
             if let Some(play) = self.play {
                 state.hover(play, width, cx);
             }
