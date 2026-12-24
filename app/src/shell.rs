@@ -210,7 +210,7 @@ async fn open(
         let _ = island.update(cx, |i, window, cx| i.set_hovered(change.hover, window, cx));
         // 穿透时窗口收不到鼠标移动
         let at = match change.interactive {
-            false => Some((-1.0, -1.0)),
+            false => overlay::pointer(hwnd).map(|(x, _)| (x, -1.0)),
             true if !inside => overlay::pointer(hwnd),
             true => None,
         };
