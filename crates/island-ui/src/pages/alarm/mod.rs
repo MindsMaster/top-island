@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{div, px, relative, App, SharedString};
+use gpui::{div, px, relative, App, Hsla, SharedString};
 use island_state::tone::TIMER;
 
 use crate::look::Look;
@@ -17,7 +17,7 @@ mod timer;
 pub use capsule::Capsule;
 pub use panel::Panel;
 
-fn remain(store: &Store, size: f32, cx: &App) -> Shared {
+fn reading(store: &Store, cx: &App) -> (SharedString, Hsla) {
     let look = Look::get(cx);
     let c = look.palette();
     let alarms = &store.model.alarms;
@@ -26,7 +26,10 @@ fn remain(store: &Store, size: f32, cx: &App) -> Shared {
         _ if look.light => c.ink_1,
         _ => store.skin(TIMER).tint,
     };
-    let text = SharedString::from(alarms.digits(&store.now(cx)));
+    (alarms.digits(&store.now(cx)).into(), ink)
+}
+
+fn remain((text, ink): (SharedString, Hsla), size: f32) -> Shared {
     shared("remain", Pose::text(size), move |pose| {
         let size = face(pose.height);
         let digits = Digits::new(text.clone());

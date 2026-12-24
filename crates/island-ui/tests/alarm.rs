@@ -433,3 +433,26 @@ fn only_the_ringing_bar_takes_clicks() {
     let bar = s.bounds("pill");
     assert_eq!(s.hot().interactive, Some(vec![bar]));
 }
+
+#[test]
+fn finished_countdown_fades_without_jumping_back() {
+    let mut s = stage(json!([]));
+    begin(&mut s, 720);
+    s.data(|store, cx| {
+        let long = jiff::SignedDuration::from_secs(720 * 60 - 2);
+        let start = store.now(cx).saturating_sub(long);
+        store.act(cx, |model, _, _| model.alarms.start(&start));
+    });
+    s.run(500);
+    let last = s.bounds("remain").size.width;
+    while s.find("stop").is_none() {
+        s.run(16);
+    }
+    let mut frames = 0;
+    while let Some(remain) = s.find("remain") {
+        assert_eq!(remain.size.width, last);
+        s.run(16);
+        frames += 1;
+    }
+    assert!(frames > 2, "{frames}");
+}

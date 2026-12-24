@@ -3,7 +3,7 @@ use gpui::{div, px, relative, App, Context, Div, Entity, FontWeight, Window};
 use island_state::alarm::{Alarms, MAX_MINUTES};
 use island_state::tone::TIMER;
 
-use super::remain;
+use super::{reading, remain};
 use crate::look::{Look, Skin};
 use crate::motion::{Spring, FULL, SWAP};
 use crate::strings as s;
@@ -122,7 +122,7 @@ impl Timer {
             );
         }
         let long = alarms.digits(&store.now(cx)).len() > 7;
-        let time = remain(store, if long { 40.0 } else { 48.0 }, cx);
+        let time = remain(reading(store, cx), if long { 40.0 } else { 48.0 });
         if alarms.countdown.is_some() {
             return line.items_center().child(time);
         }
