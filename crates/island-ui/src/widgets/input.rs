@@ -388,10 +388,13 @@ impl TextInput {
                 this.wake(window, cx);
                 cx.notify();
             }),
-            cx.on_blur(&focus, window, |this, _, cx| {
+            cx.on_blur(&focus, window, |this, window, cx| {
+                if let Some(range) = this.marked.clone() {
+                    let spelled = this.text[range.clone()].to_string();
+                    this.replace(range, &spelled, window, cx);
+                }
                 this.blink = None;
                 this.selecting = false;
-                this.marked = None;
                 this.caret = false;
                 cx.emit(InputEvent::Blur);
                 cx.notify();
@@ -489,6 +492,10 @@ impl EntityInputHandler for TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // 切走窗口后输入法的结果可能迟到
+        if !self.composing() && !window.is_window_active() {
+            return;
+        }
         let range = range
             .map(|range| self.bytes(&range))
             .or(self.marked.clone())

@@ -121,6 +121,36 @@ fn cancelled_composition_leaves_no_trace() {
 }
 
 #[test]
+fn losing_focus_commits_what_was_being_spelled() {
+    let mut r = form(|i| i.limit(4));
+    r.write("a");
+    compose(&mut r, "di'zhi");
+    r.change(|form, _, _| form.take());
+    r.change(|_, window, cx| window.blur(cx));
+    r.run(32);
+    assert_eq!(text(&mut r), "adi'");
+    let events = r.change(|form, _, _| form.take());
+    assert_eq!(events, [InputEvent::Change, InputEvent::Blur]);
+}
+
+#[test]
+fn a_late_result_after_leaving_the_window_is_not_typed_twice() {
+    let mut r = form(|i| i);
+    compose(&mut r, "di'zhi");
+    r.cx.deactivate_window();
+    r.run(32);
+    commit(&mut r, "地址");
+    assert_eq!(text(&mut r), "di'zhi");
+
+    let mut r = form(|i| i);
+    compose(&mut r, "di'zhi");
+    r.cx.deactivate_window();
+    commit(&mut r, "地址");
+    r.run(32);
+    assert_eq!(text(&mut r), "地址");
+}
+
+#[test]
 fn candidates_follow_the_caret() {
     let mut r = form(|i| i);
     commit(&mut r, "😀订票");
