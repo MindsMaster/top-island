@@ -420,7 +420,7 @@ impl Weather {
 
     pub fn desc(&self) -> Desc<'_> {
         match (&self.cap, self.code) {
-            (None, None) if self.failed => Desc::Failed,
+            (None, None) if self.failed || self.failures > 0 => Desc::Failed,
             _ if (self.failed || self.failures > 0) && self.owner != self.target_id() => {
                 Desc::Failed
             }
@@ -796,8 +796,15 @@ mod tests {
     #[test]
     fn failure_with_nothing_to_show_is_told() {
         let mut w = start(&config(true, "auto"));
-        w.take(reply(WeatherData::Failed), now(), &mut Vec::new());
+        let mut out = Vec::new();
+        assert_eq!(w.desc(), Desc::Loading);
+        w.take(reply(WeatherData::Failed), now(), &mut out);
         assert_eq!(w.desc(), Desc::Failed);
+        w.tick(w.next(), &mut out);
+        assert!(w.loading);
+        assert_eq!(w.desc(), Desc::Failed);
+        w.take(reply(WeatherData::Msn(msn())), now(), &mut out);
+        assert_eq!(w.desc(), Desc::Cap("多云"));
     }
 
     #[test]
