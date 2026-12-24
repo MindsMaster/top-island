@@ -51,8 +51,6 @@ pub struct Setup {
     linked: Option<(String, i64)>,
     asked: String,
     grants: Vec<(String, Grant)>,
-    /// 发出未回的状态查询
-    polls: usize,
 }
 
 impl Default for Setup {
@@ -70,7 +68,6 @@ impl Default for Setup {
             linked: None,
             asked: String::new(),
             grants: Vec::new(),
-            polls: 0,
         }
     }
 }
@@ -102,11 +99,6 @@ impl Setup {
         self.asked.clear();
         self.found.clear();
         self.find = Find::Idle;
-    }
-
-    pub fn poll(&mut self, out: &mut Vec<Command>) {
-        self.polls += 1;
-        out.push(Command::Integrations);
     }
 
     pub fn grant(&self, id: &str) -> Option<Grant> {
@@ -148,32 +140,23 @@ impl Setup {
                 self.found.clone_from(list);
                 self.find = Find::Done;
             }
-            Event::Integrations(list) => {
-                if self.polls > 0 {
-                    self.polls -= 1;
-                } else if let Some((_, grant)) =
-                    self.grants.iter_mut().find(|(_, g)| *g == Grant::Asking)
-                {
-                    // 授权成功没有单独的回执
-                    *grant = Grant::Granted;
-                }
-                self.grants.retain(|(id, grant)| {
-                    let stuck = |i: &crate::message::Integration| {
-                        i.id == id && i.status == IntegrationStatus::NoPermission
-                    };
-                    *grant != Grant::Granted || list.iter().any(stuck)
-                });
-            }
+            Event::Grant(id, grant) => self.put(id, *grant),
+            Event::Integrations(list) => self.grants.retain(|(id, grant)| {
+                let stuck = |i: &crate::message::Integration| {
+                    i.id == id && i.status == IntegrationStatus::NoPermission
+                };
+                *grant != Grant::Granted || list.iter().any(stuck)
+            }),
             Event::WechatKey(key) => match key {
                 WechatKey::Working => {}
                 key => self.has_key = *key == WechatKey::Ready,
             },
-            Event::Failed(command, code) => self.fail(command, code, now),
+            Event::Failed(command, _) => self.fail(command, now),
             _ => {}
         }
     }
 
-    fn fail(&mut self, command: &Command, code: &str, now: i64) {
+    fn fail(&mut self, command: &Command, now: i64) {
         match command {
             Command::CopyAgentPrompt => {
                 self.waiting = self.waited;
@@ -183,14 +166,6 @@ impl Setup {
                 self.found.clear();
                 self.find = Find::Failed;
             }
-            Command::GrantIntegration(id) => self.put(
-                id,
-                if code == "cancelled" {
-                    Grant::Cancelled
-                } else {
-                    Grant::Failed
-                },
-            ),
             Command::ClearStore => self.reset = Reset::Failed,
             Command::InstallUpdate => self.install_failed = true,
             _ => {}
@@ -262,6 +237,10 @@ mod tests {
         Event::Failed(command, code.into())
     }
 
+    fn granted(id: &str, grant: Grant) -> Event {
+        Event::Grant(id.into(), grant)
+    }
+
     #[test]
     fn copying_waits_until_a_new_tool_shows_up() {
         let (mut s, mut out) = (Setup::default(), vec![]);
@@ -325,13 +304,14 @@ mod tests {
     #[test]
     fn grant_ends_with_its_own_report_not_a_poll() {
         let mut s = Setup::default();
-        s.poll(&mut vec![]);
         s.ask_grant("kugou", &mut vec![]);
-        s.hear(&players(IntegrationStatus::NoPermission), None, 0);
-        assert_eq!(s.grant("kugou"), Some(Grant::Asking));
+        for _ in 0..3 {
+            s.hear(&players(IntegrationStatus::NoPermission), None, 0);
+            assert_eq!(s.grant("kugou"), Some(Grant::Asking));
+        }
+        s.hear(&granted("kugou", Grant::Granted), None, 0);
         s.hear(&players(IntegrationStatus::NoPermission), None, 0);
         assert_eq!(s.grant("kugou"), Some(Grant::Granted));
-        s.poll(&mut vec![]);
         s.hear(&players(IntegrationStatus::Installed), None, 0);
         assert_eq!(s.grant("kugou"), None);
     }
@@ -340,15 +320,12 @@ mod tests {
     fn refused_grant_can_be_asked_again() {
         let mut s = Setup::default();
         let ask = Command::GrantIntegration("kugou".into());
-        for (code, want) in [
-            ("cancelled", Grant::Cancelled),
-            ("error.io: x", Grant::Failed),
-        ] {
+        for want in [Grant::Cancelled, Grant::Failed] {
             let mut out = vec![];
             s.ask_grant("kugou", &mut out);
             assert_eq!(out, std::slice::from_ref(&ask));
+            s.hear(&granted("kugou", want), None, 0);
             s.hear(&players(IntegrationStatus::NoPermission), None, 0);
-            s.hear(&failed(ask.clone(), code), None, 0);
             assert_eq!(s.grant("kugou"), Some(want));
         }
     }

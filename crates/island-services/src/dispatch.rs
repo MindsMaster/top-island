@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use island_state::message::{Command, Event, WechatKey};
+use island_state::settings::Grant;
 
 use crate::error::{AppError, AppResult};
 use crate::event::emit;
@@ -134,18 +135,15 @@ pub fn run(command: Command, leave: impl FnOnce(Leave) + Send + 'static) {
         Command::Integrations => {
             LOCAL.post(|| emit(Event::Integrations(music::integrations())));
         }
-        Command::GrantIntegration(ref id) => {
-            let id = id.clone();
-            GRANT.attempt(command, move || {
-                let result = music::grant_integration(&id);
-                emit(Event::Integrations(music::integrations()));
-                match result {
-                    GrantResult::Granted => Ok(()),
-                    GrantResult::Cancelled => Err("cancelled".into()),
-                    GrantResult::Failed => Err("error.io: 授权失败".into()),
-                }
-            });
-        }
+        Command::GrantIntegration(id) => GRANT.post(move || {
+            let grant = match music::grant_integration(&id) {
+                GrantResult::Granted => Grant::Granted,
+                GrantResult::Cancelled => Grant::Cancelled,
+                GrantResult::Failed => Grant::Failed,
+            };
+            emit(Event::Grant(id, grant));
+            emit(Event::Integrations(music::integrations()));
+        }),
         Command::Activate {
             ref aumid,
             ref launch,

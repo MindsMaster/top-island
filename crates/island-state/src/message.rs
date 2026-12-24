@@ -6,6 +6,8 @@ use island_core::{
 };
 use serde_json::Value;
 
+use crate::settings::Grant;
+
 /// 后端到界面
 #[derive(Debug, Clone)]
 pub enum Event {
@@ -15,6 +17,8 @@ pub enum Event {
     /// 键为 artwork_hash 或通知的图片地址
     Image(String, Option<Arc<[u8]>>),
     Integrations(Vec<Integration>),
+    /// 首项为播放器 id
+    Grant(String, Grant),
     Notifications(Vec<NotificationItem>),
     Clipboard(Clip),
     AgentSessions(Vec<AgentSession>),

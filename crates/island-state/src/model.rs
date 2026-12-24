@@ -260,7 +260,7 @@ impl Model {
                     self.warn(Alert::OpenFailed(target));
                 }
             }
-            Event::Cities(..) => {}
+            Event::Cities(..) | Event::Grant(..) => {}
         }
         self.settle(ms, out);
     }

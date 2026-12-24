@@ -5,7 +5,7 @@ use gpui::{div, Context, Entity, Task, Window};
 use island_core::AppSettings;
 use island_state::message::IntegrationStatus as Status;
 use island_state::settings::Grant;
-use island_state::Lang;
+use island_state::{Command, Lang};
 
 use super::{heading, line, small, switch, Title};
 use crate::look::Look;
@@ -63,7 +63,7 @@ impl Music {
         self.store.update(cx, |store, cx| {
             let music = &store.model.settings.music;
             if music.netease_bridge || music.kugou_bridge || music.qqmusic_bridge {
-                store.act(cx, |model, _, out| model.setup.poll(out));
+                store.act(cx, |_, _, out| out.push(Command::Integrations));
             }
         });
     }

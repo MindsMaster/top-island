@@ -2,6 +2,7 @@ use gpui::{point, px, Pixels};
 use island_core::settings::{AgentAccess, LangPref, Theme};
 use island_core::AppSettings;
 use island_state::message::{Display, IntegrationStatus as Status, Section, Update, WechatKey};
+use island_state::settings::Grant;
 use island_state::{Command, Event};
 use island_ui::headless::SettingsStage as Stage;
 use island_ui::{Lang, Look};
@@ -379,9 +380,7 @@ fn players_are_polled_only_while_the_page_is_open() {
 fn granting_waits_and_recovers_from_a_refusal() {
     let mut s = open(Section::Music);
     let locked = [Status::Connected, Status::NoPermission, Status::Connected];
-    for _ in 0..3 {
-        s.players(locked);
-    }
+    s.players(locked);
     s.settle();
     s.sent();
     let at = s.center("ask-kugou");
@@ -391,7 +390,7 @@ fn granting_waits_and_recovers_from_a_refusal() {
     let asked = |s: &mut Stage| s.sent().iter().filter(|c| **c == ask).count();
     assert_eq!(asked(&mut s), 1, "等待授权时又点出一次");
     s.players(locked);
-    s.give(Event::Failed(ask.clone(), "cancelled".into()));
+    s.give(Event::Grant("kugou".into(), Grant::Cancelled));
     s.settle();
     press(&mut s, "ask-kugou");
     assert_eq!(asked(&mut s), 1);

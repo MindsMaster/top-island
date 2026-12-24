@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
 use island_state::message::{Display, IntegrationStatus as Status, Section, Update, WechatKey};
+use island_state::settings::Grant;
 use island_state::{Command, Event};
 use island_ui::headless::SettingsStage as Stage;
 use island_ui::{Lang, Look, Settings};
@@ -80,14 +81,13 @@ const STATES: [Step; 38] = [
         stuck(s);
         s.settle();
         s.press("ask-kugou");
-        stuck(s);
+        s.give(Event::Grant("kugou".into(), Grant::Granted));
     }),
     ("音乐 取消授权", Section::Music, |s| {
         stuck(s);
         s.settle();
         s.press("ask-kugou");
-        stuck(s);
-        fail(s, Command::GrantIntegration("kugou".into()), "cancelled");
+        s.give(Event::Grant("kugou".into(), Grant::Cancelled));
     }),
     ("音乐 组件出错", Section::Music, |s| {
         s.players([Status::Failed, Status::Conflict, Status::Unsupported]);
