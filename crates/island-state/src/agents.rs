@@ -27,8 +27,25 @@ pub struct Cue {
     pub action: Action,
     pub items: Vec<String>,
     pub undone: bool,
+    /// 与 items 一一对应
+    ids: Vec<String>,
     edits: Vec<Edit>,
     at: i64,
+}
+
+impl Cue {
+    fn push(&mut self, edit: Edit) {
+        for (id, item) in edit.ids.iter().zip(&edit.items) {
+            match self.ids.iter().position(|known| known == id) {
+                Some(i) => self.items[i].clone_from(item),
+                None => {
+                    self.ids.push(id.clone());
+                    self.items.push(item.clone());
+                }
+            }
+        }
+        self.edits.push(edit);
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -138,20 +155,22 @@ impl Agents {
                     if cue.action != edit.action {
                         cue.action = Action::Edit;
                     }
-                    cue.items.extend_from_slice(&edit.items);
-                    cue.edits.push(edit);
+                    cue.push(edit);
                     cue.at = now;
                 }
                 None => {
-                    self.cues.push_back(Cue {
+                    let mut cue = Cue {
                         source: source.into(),
                         kind: edit.kind,
                         action: edit.action,
-                        items: edit.items.clone(),
+                        items: Vec::new(),
                         undone: false,
-                        edits: vec![edit],
+                        ids: Vec::new(),
+                        edits: Vec::new(),
                         at: now,
-                    });
+                    };
+                    cue.push(edit);
+                    self.cues.push_back(cue);
                 }
             }
             if self.cues.len() == 1 {
@@ -608,13 +627,35 @@ mod tests {
             10,
         );
         let cue = p.cue().unwrap();
-        assert_eq!((cue.action, cue.items.len()), (Action::Edit, 2));
+        assert_eq!(
+            (cue.action, &cue.items[..]),
+            (Action::Edit, &["a".into()][..])
+        );
         assert_eq!(p.undo(20), [Command::Store("tasks", json!([]))]);
         assert!(p.cue().unwrap().undone);
         assert!(p.undo(21).is_empty());
         assert_eq!(p.agents.next(21), Some(20 + UNDONE));
         p.agents.tick(20 + UNDONE);
         assert!(p.cue().is_none());
+    }
+
+    #[test]
+    fn repeated_edits_of_one_item_count_once() {
+        let mut p = Planner::new();
+        p.edit(
+            "Codex",
+            json!({ "todos": [{ "text": "a" }, { "text": "b" }] }),
+            0,
+        );
+        let id = p.tasks.list[0].id.clone();
+        for change in [
+            json!({ "id": id, "text": "c" }),
+            json!({ "id": id, "delete": true }),
+        ] {
+            p.edit("Codex", json!({ "todos": [change] }), 10);
+            assert_eq!(p.cue().unwrap().items, ["c", "b"]);
+        }
+        assert_eq!(p.undo(20), [Command::Store("tasks", json!([]))]);
     }
 
     #[test]

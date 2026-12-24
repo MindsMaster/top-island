@@ -53,6 +53,8 @@ pub struct Edit {
     pub kind: Kind,
     pub action: Action,
     pub items: Vec<String>,
+    /// 与 items 一一对应
+    pub(crate) ids: Vec<String>,
     tasks: Vec<Change<Task>>,
     alarms: Vec<Change<Alarm>>,
 }
@@ -282,7 +284,7 @@ fn added<T: Entry>(list: &[Change<T>]) -> impl Iterator<Item = &str> {
 
 fn group(tasks: Vec<Change<Task>>, alarms: Vec<Change<Alarm>>) -> Vec<Edit> {
     let mut out: Vec<Edit> = Vec::new();
-    let mut slot = |kind, action, title: String| {
+    let mut slot = |kind, action, id: &str, title: String| {
         let i = out
             .iter()
             .position(|e| (e.kind, e.action) == (kind, action))
@@ -291,12 +293,14 @@ fn group(tasks: Vec<Change<Task>>, alarms: Vec<Change<Alarm>>) -> Vec<Edit> {
                     kind,
                     action,
                     items: Vec::new(),
+                    ids: Vec::new(),
                     tasks: Vec::new(),
                     alarms: Vec::new(),
                 });
                 out.len() - 1
             });
         out[i].items.push(title);
+        out[i].ids.push(id.into());
         i
     };
     let mut placed = Vec::new();
@@ -306,12 +310,14 @@ fn group(tasks: Vec<Change<Task>>, alarms: Vec<Change<Alarm>>) -> Vec<Edit> {
             (Some(false), Some(true)) => Action::Done,
             _ => c.action(),
         };
+        let id = c.entry().map(Entry::id).unwrap_or_default();
         let title = c.entry().map(|t| t.text.clone()).unwrap_or_default();
-        placed.push(slot(Kind::Task, action, title));
+        placed.push(slot(Kind::Task, action, id, title));
     }
     for c in &alarms {
+        let id = c.entry().map(Entry::id).unwrap_or_default();
         let title = c.entry().map(|a| line(&[&a.time, a.label()]));
-        placed.push(slot(Kind::Alarm, c.action(), title.unwrap_or_default()));
+        placed.push(slot(Kind::Alarm, c.action(), id, title.unwrap_or_default()));
     }
     let mut placed = placed.into_iter();
     for (c, i) in tasks.into_iter().zip(&mut placed) {
