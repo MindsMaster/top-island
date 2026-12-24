@@ -18,6 +18,7 @@ use crate::{planner, Command, Event, Lang, Mono, Now};
 
 const UPDATE_MS: i64 = 10_000;
 const FAILED_MS: i64 = 3_000;
+const ALERT_LINGER_MS: i64 = 2_000;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Mode {
@@ -275,7 +276,7 @@ impl Model {
     fn warn(&mut self, alert: Alert, now: Mono) {
         if self.alarms.ringing.is_none() {
             let mut stay = Stay::default();
-            stay.start(alert.stays(), 0, now);
+            stay.start(alert.stays(), ALERT_LINGER_MS, now);
             self.alert = Some((alert, stay));
         }
     }
@@ -460,7 +461,7 @@ impl Model {
         let hovered = self.view.hovered;
         let shown = self.alert().is_some();
         if let Some((_, stay)) = &mut self.alert {
-            stay.show(shown, false, now.mono);
+            stay.show(shown, hovered, now.mono);
         }
         let ms = now.ms();
         let owner = self.owner(ms).filter(|_| !self.view.hidden);
@@ -626,6 +627,22 @@ mod tests {
         m.tick(&later(65_999), &mut vec![]);
         assert!(m.alert().is_some());
         m.tick(&later(66_000), &mut vec![]);
+        assert_eq!(m.alert(), None);
+    }
+
+    #[test]
+    fn an_alert_waits_under_the_pointer() {
+        let mut m = empty();
+        let link = Event::Clipboard(Clip::Text("https://example.com".into()));
+        give(&mut m, link, &start());
+        m.view.hovered = true;
+        m.settle(&later(1_000), &mut vec![]);
+        m.tick(&later(60_000), &mut vec![]);
+        assert!(m.alert().is_some());
+        m.view.hovered = false;
+        m.settle(&later(60_000), &mut vec![]);
+        assert_eq!(m.wait(&later(60_000)), ALERT_LINGER_MS);
+        m.tick(&later(62_000), &mut vec![]);
         assert_eq!(m.alert(), None);
     }
 
