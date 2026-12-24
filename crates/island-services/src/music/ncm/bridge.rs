@@ -5,6 +5,7 @@
 
 use std::sync::{Arc, Mutex};
 
+use island_windows::thumb;
 use serde_json::json;
 
 use crate::clock::now_ms;
@@ -80,10 +81,16 @@ impl MusicProvider for NcmBridgeProvider {
             Control::Seek(ms) => {
                 json!({ "type": "control", "action": "seek", "positionMs": ms.max(0) })
             }
-            Control::Next | Control::Prev => return Ok(false),
+            Control::Next => return Ok(press_thumb(302)),
+            Control::Prev => return Ok(press_thumb(300)),
         };
         Ok(self.server.send(frame.to_string()))
     }
+}
+
+/// 编号与窗口类名取自网易云 3.1
+fn press_thumb(id: u16) -> bool {
+    thumb::press("cloudmusic", "icon", id)
 }
 
 fn parse_state_frame(v: &serde_json::Value, now_ms: i64) -> ProviderState {

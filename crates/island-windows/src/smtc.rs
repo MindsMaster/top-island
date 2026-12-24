@@ -400,32 +400,33 @@ fn send_app_command_hwnd(hwnd: HWND, cmd: i32) -> bool {
             Some(&mut result),
         )
     };
-    delivered.0 != 0
+    // 送达不等于处理 处理了才返回非零
+    delivered.0 != 0 && result != 0
 }
 
 struct AppCommandSearch {
     target_exe: String,
     cmd: i32,
-    delivered: bool,
+    handled: bool,
 }
 
 unsafe extern "system" fn enum_app_window_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
     unsafe {
         let ctx = &mut *(lparam.0 as *mut AppCommandSearch);
-        if ctx.delivered || GetWindowTextLengthW(hwnd) <= 0 {
-            return BOOL::from(!ctx.delivered);
+        if ctx.handled || GetWindowTextLengthW(hwnd) <= 0 {
+            return BOOL::from(!ctx.handled);
         }
         let mut pid = 0u32;
         GetWindowThreadProcessId(hwnd, Some(&mut pid));
         if pid != 0 && process_exe_matches(pid, &ctx.target_exe) {
-            ctx.delivered = send_app_command_hwnd(hwnd, ctx.cmd);
+            ctx.handled = send_app_command_hwnd(hwnd, ctx.cmd);
         }
-        BOOL::from(!ctx.delivered)
+        BOOL::from(!ctx.handled)
     }
 }
 
 /// target 不带 .exe
-fn process_exe_matches(pid: u32, target: &str) -> bool {
+pub(crate) fn process_exe_matches(pid: u32, target: &str) -> bool {
     let matches = (|| -> Option<bool> {
         let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
         let mut buf = [0u16; 1024];
@@ -457,7 +458,7 @@ fn send_app_command(app_id: &str, cmd: i32) -> bool {
     let mut ctx = AppCommandSearch {
         target_exe: app_id[..app_id.len() - 4].to_lowercase(),
         cmd,
-        delivered: false,
+        handled: false,
     };
     unsafe {
         let _ = EnumWindows(
@@ -465,7 +466,7 @@ fn send_app_command(app_id: &str, cmd: i32) -> bool {
             LPARAM(&mut ctx as *mut AppCommandSearch as isize),
         );
     }
-    ctx.delivered
+    ctx.handled
 }
 
 struct Watcher {
