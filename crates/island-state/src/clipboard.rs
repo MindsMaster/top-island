@@ -194,7 +194,7 @@ impl Item {
         };
         match url {
             Some(url) => Some(Offer::Web(url.into())),
-            None => (self.kind == Kind::Email).then(|| Offer::Mail(self.text.clone())),
+            None => (self.kind == Kind::Email).then(|| Offer::Mail(self.text.trim().into())),
         }
     }
 }
@@ -652,5 +652,14 @@ mod tests {
             assert_eq!(item(text).openable(), openable, "{text}");
             assert_eq!(item(text).open(), Command::OpenUrl(url.into()));
         }
+    }
+
+    #[test]
+    fn a_mail_offer_drops_the_line_break() {
+        let mut c = Clipboard::default();
+        let clip = Clip::Text("a@b.com\r\n".into());
+        let offer = c.take(clip, Lang::Zh, 0, &mut vec![]).unwrap();
+        assert_eq!(offer.text(), "a@b.com");
+        assert_eq!(offer.open(), Command::OpenUrl("mailto:a@b.com".into()));
     }
 }
