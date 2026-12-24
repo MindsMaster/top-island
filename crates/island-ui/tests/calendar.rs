@@ -246,6 +246,30 @@ fn tick_does_not_undo_what_an_agent_did_meanwhile() {
 }
 
 #[test]
+fn tick_stays_on_when_an_agent_ticks_too() {
+    let watch = |agent: bool| {
+        let mut s = opened(sample::few);
+        tap(&mut s, "t0");
+        let mut seen = Vec::new();
+        for i in 0..20 {
+            if agent && i == 3 {
+                s.data(|store, cx| {
+                    store.act(cx, |model, _, out| model.tasks.mark("t0", true, out));
+                });
+            }
+            s.run(16);
+            let row = s.bounds("t0-tick");
+            let shot = s.shot().unwrap();
+            let (x, y) = (f32::from(row.left()) as u32, f32::from(row.top()) as u32);
+            let area = (0..18 * 18).map(|i| *shot.get_pixel(x + i % 18, y + i / 18));
+            seen.push(area.collect::<Vec<_>>());
+        }
+        seen
+    };
+    assert!(watch(true) == watch(false));
+}
+
+#[test]
 fn delete_shows_on_hover_and_leaves_the_rest() {
     let mut s = opened(sample::few);
     assert!(s.find("t0-delete").is_none());

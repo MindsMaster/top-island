@@ -15,14 +15,14 @@ pub struct Item {
     when: SharedString,
     agent: bool,
     done: bool,
-    /// 勾已变 还没提交
-    ticked: bool,
+    /// 勾先变 稍后才提交
+    on: bool,
     /// 刚添加 须滚到看得见
     fresh: bool,
 }
 
 impl Item {
-    pub fn new(task: &Task, ticked: bool, fresh: bool, today: Date, lang: Lang) -> Self {
+    pub fn new(task: &Task, on: bool, fresh: bool, today: Date, lang: Lang) -> Self {
         let agent = task.source == Source::Ai && !task.done;
         let when = if task.done {
             String::new()
@@ -39,7 +39,7 @@ impl Item {
             },
             agent,
             done: task.done,
-            ticked,
+            on,
             fresh,
         }
     }
@@ -48,7 +48,7 @@ impl Item {
         let Look { lang, .. } = Look::get(cx);
         let c = Look::get(cx).palette();
         let id = |part: &'static str| ElementId::from((part.into(), self.id.clone()));
-        let on = self.done != self.ticked;
+        let on = self.on;
         let label = if on {
             s::task_restore(lang)
         } else {

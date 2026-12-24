@@ -2,7 +2,7 @@ use gpui::{point, px};
 use island_state::tasks::{Task, Tasks};
 use island_state::{Command, Mode, Page};
 use island_ui::headless::Stage;
-use island_ui::{Lang, Look};
+use island_ui::{set_reduced, Lang, Look};
 use serde_json::{json, Value};
 
 const DARK: Look = Look {
@@ -130,6 +130,21 @@ fn tick_does_not_undo_what_an_agent_did_meanwhile() {
     s.data(|store, cx| store.act(cx, |model, _, out| model.tasks.mark("a", true, out)));
     s.settle();
     assert!(tasks(&mut s)[0].done);
+}
+
+#[test]
+fn tick_stays_on_when_an_agent_ticks_too() {
+    set_reduced(true);
+    let mut s = opened(three());
+    tap(&mut s, "task-a");
+    s.data(|store, cx| store.act(cx, |model, _, out| model.tasks.mark("a", true, out)));
+    tap(&mut s, "tasks-view-1");
+    s.run(128);
+    let early = s.shot().unwrap();
+    s.settle();
+    let late = s.shot().unwrap();
+    set_reduced(false);
+    assert!(early == late);
 }
 
 #[test]

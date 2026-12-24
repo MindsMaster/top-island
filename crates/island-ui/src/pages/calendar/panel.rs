@@ -25,7 +25,7 @@ pub struct Panel {
     left: Date,
     /// 换了天 列表回到顶上
     fresh: bool,
-    ticked: Vec<SharedString>,
+    ticked: Vec<(SharedString, bool)>,
     input: Entity<TextInput>,
     time: (u32, u32),
     all_day: bool,
@@ -73,14 +73,14 @@ impl Panel {
     }
 
     pub(super) fn tick(&mut self, id: SharedString, done: bool, cx: &mut Context<Self>) {
-        if self.ticked.contains(&id) {
+        if self.ticked.iter().any(|(x, _)| *x == id) {
             return;
         }
-        self.ticked.push(id.clone());
+        self.ticked.push((id.clone(), done));
         cx.notify();
         let (me, gone) = (cx.weak_entity(), id.clone());
         let clear = move |cx: &mut App| {
-            let _ = me.update(cx, |this, _| this.ticked.retain(|x| *x != gone));
+            let _ = me.update(cx, |this, _| this.ticked.retain(|(x, _)| *x != gone));
         };
         mark_later(&self.store, &id, done, clear, cx);
     }
@@ -216,8 +216,8 @@ impl Panel {
         let items: Vec<_> = tasks
             .into_iter()
             .map(|task| {
-                let ticked = self.ticked.iter().any(|id| *id == task.id);
-                (task.clone(), ticked)
+                let ticked = self.ticked.iter().find(|(id, _)| *id == task.id);
+                (task.clone(), ticked.map_or(task.done, |(_, on)| *on))
             })
             .collect();
         let top = canvas(
@@ -233,7 +233,7 @@ impl Panel {
                 "calendar-rows",
                 items,
                 |(task, _)| SharedString::from(&task.id),
-                move |(task, ticked), _, cx| row::draw(&panel, task, *ticked, cx),
+                move |(task, done), _, cx| row::draw(&panel, task, *done, cx),
             ))
     }
 

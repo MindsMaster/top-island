@@ -8,10 +8,9 @@ use crate::look::{icon, Look};
 use crate::strings as s;
 use crate::widgets::{row, IconButton, LongText, Tap, Tick};
 
-pub fn draw(panel: &Entity<Panel>, task: &Task, ticked: bool, cx: &App) -> Tap {
+pub fn draw(panel: &Entity<Panel>, task: &Task, done: bool, cx: &App) -> Tap {
     let look = Look::get(cx);
     let (lang, c) = (look.lang, look.palette());
-    let done = task.done != ticked;
     let id = SharedString::from(&task.id);
     let key = ElementId::from(id.clone());
     let when: SharedString = if task.all_day {

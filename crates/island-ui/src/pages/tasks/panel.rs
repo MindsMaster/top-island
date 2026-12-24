@@ -24,7 +24,7 @@ pub struct Panel {
     store: Entity<Store>,
     input: Entity<TextInput>,
     done: bool,
-    ticked: Vec<String>,
+    ticked: Vec<(String, bool)>,
     fresh: Option<(String, Instant)>,
     field: Spring,
     empty: Spring,
@@ -78,14 +78,14 @@ impl Panel {
     }
 
     pub fn tick(&mut self, id: &str, done: bool, cx: &mut Context<Self>) {
-        if self.ticked.iter().any(|x| x == id) {
+        if self.ticked.iter().any(|(x, _)| x == id) {
             return;
         }
-        self.ticked.push(id.into());
+        self.ticked.push((id.into(), done));
         cx.notify();
         let (me, gone) = (cx.weak_entity(), id.to_string());
         let clear = move |cx: &mut App| {
-            let _ = me.update(cx, |this, _| this.ticked.retain(|x| *x != gone));
+            let _ = me.update(cx, |this, _| this.ticked.retain(|(x, _)| *x != gone));
         };
         mark_later(&self.store, id, done, clear, cx);
     }
@@ -115,9 +115,10 @@ impl Panel {
         let list = if done { tasks.done() } else { tasks.open() };
         list.into_iter()
             .map(|task| {
-                let ticked = self.ticked.contains(&task.id);
+                let ticked = self.ticked.iter().find(|(id, _)| *id == task.id);
+                let on = ticked.map_or(task.done, |(_, on)| *on);
                 let fresh = fresh.is_some_and(|(id, _)| *id == task.id);
-                Item::new(task, ticked, fresh, today, lang)
+                Item::new(task, on, fresh, today, lang)
             })
             .collect()
     }
