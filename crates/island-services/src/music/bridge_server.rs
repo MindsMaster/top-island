@@ -16,6 +16,8 @@ const RETRY_EVERY: Duration = if cfg!(test) {
     Duration::from_secs(30)
 };
 
+const ACCEPT_EVERY: Duration = Duration::from_millis(200);
+
 #[derive(Debug, Clone, Copy)]
 pub struct Endpoint {
     pub name: &'static str,
@@ -33,19 +35,26 @@ struct Shared {
 }
 
 impl Shared {
-    /// 开关关着时一直等 打开即返回
-    fn wait_retry(&self) {
+    fn wait_on(&self) {
         let wanted = self.wanted.lock().unwrap_or_else(|e| e.into_inner());
-        let (wanted, wait) = self
+        let _on = self
             .switched
-            .wait_timeout_while(wanted, RETRY_EVERY, |on| *on)
+            .wait_while(wanted, |on| !*on)
             .unwrap_or_else(|e| e.into_inner());
-        if !wait.timed_out() {
-            let _on = self
-                .switched
-                .wait_while(wanted, |on| !*on)
-                .unwrap_or_else(|e| e.into_inner());
-        }
+    }
+
+    /// 期间关掉返回真
+    fn wait_off(&self, timeout: Duration) -> bool {
+        let wanted = self.wanted.lock().unwrap_or_else(|e| e.into_inner());
+        let (wanted, _) = self
+            .switched
+            .wait_timeout_while(wanted, timeout, |on| *on)
+            .unwrap_or_else(|e| e.into_inner());
+        !*wanted
+    }
+
+    fn wanted(&self) -> bool {
+        *self.wanted.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
 
@@ -74,7 +83,6 @@ impl BridgeServer {
         Self { shared }
     }
 
-    /// 只管端口被占时是否重试
     pub fn set_wanted(&self, on: bool) {
         *self.shared.wanted.lock().unwrap_or_else(|e| e.into_inner()) = on;
         self.shared.switched.notify_all();
@@ -126,41 +134,50 @@ fn serve(
 ) {
     let name = endpoint.name;
     let mut reported = false;
-    let listener = loop {
-        match TcpListener::bind((Ipv4Addr::LOCALHOST, endpoint.port)) {
-            Ok(l) => break l,
-            Err(e) if !reported => {
-                eprintln!("[{name}] 绑定 127.0.0.1:{} 失败: {e}", endpoint.port);
-                reported = true;
-            }
-            Err(_) => {}
-        }
-        shared.wait_retry();
-    };
-    for stream in listener.incoming() {
-        match stream {
-            Ok(tcp) => {
-                // panic 只断本连接 线程死了永久失联
-                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    handle_conn(endpoint, shared, tcp, &on_frame, on_change)
-                }));
-                if r.is_err() {
-                    eprintln!("[{name}] 连接处理 panic，已断开该连接");
+    loop {
+        shared.wait_on();
+        let listener = match listen(endpoint.port) {
+            Ok(l) => l,
+            Err(e) => {
+                if !std::mem::replace(&mut reported, true) {
+                    eprintln!("[{name}] 绑定 127.0.0.1:{} 失败: {e}", endpoint.port);
                 }
+                shared.wait_off(RETRY_EVERY);
+                continue;
             }
-            Err(e) => eprintln!("[{name}] 接受连接失败: {e}"),
-        }
-        let was_connected = shared.connected.swap(false, Ordering::AcqRel);
-        shared
-            .outbox
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clear();
-        if was_connected {
-            on_close();
-            on_change();
+        };
+        while !shared.wait_off(ACCEPT_EVERY) {
+            match listener.accept() {
+                Ok((tcp, _)) => {
+                    // panic 只断本连接 线程死了永久失联
+                    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        handle_conn(endpoint, shared, tcp, &on_frame, on_change)
+                    }));
+                    if r.is_err() {
+                        eprintln!("[{name}] 连接处理 panic，已断开该连接");
+                    }
+                }
+                Err(e) if e.kind() == ErrorKind::WouldBlock => continue,
+                Err(e) => eprintln!("[{name}] 接受连接失败: {e}"),
+            }
+            let was_connected = shared.connected.swap(false, Ordering::AcqRel);
+            shared
+                .outbox
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clear();
+            if was_connected {
+                on_close();
+                on_change();
+            }
         }
     }
+}
+
+fn listen(port: u16) -> std::io::Result<TcpListener> {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
+    listener.set_nonblocking(true)?;
+    Ok(listener)
 }
 
 fn handle_conn(
@@ -171,8 +188,12 @@ fn handle_conn(
     on_change: fn(),
 ) {
     let name = endpoint.name;
+    // 非阻塞随监听套接字继承
     // 读超时让循环能发 outbox WouldBlock 时 tungstenite 保留半包
-    if let Err(e) = tcp.set_read_timeout(Some(Duration::from_millis(150))) {
+    if let Err(e) = tcp
+        .set_nonblocking(false)
+        .and_then(|()| tcp.set_read_timeout(Some(Duration::from_millis(150))))
+    {
         eprintln!("[{name}] 设置读超时失败: {e}");
         return;
     }
@@ -187,7 +208,7 @@ fn handle_conn(
     let mut authed = false;
     // 未鉴权连接不得久占唯一连接位
     let auth_deadline = Instant::now() + Duration::from_secs(5);
-    loop {
+    while shared.wanted() {
         loop {
             let next = shared
                 .outbox
@@ -306,6 +327,33 @@ mod tests {
         server.set_wanted(true);
         std::thread::sleep(RETRY_EVERY / 2);
         assert!(listening(port));
+    }
+
+    fn eventually(done: impl Fn() -> bool) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !done() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        done()
+    }
+
+    #[test]
+    fn switching_off_drops_the_connection_until_switched_on_again() {
+        let (taken, port) = occupied();
+        drop(taken);
+        let server = start(port);
+        assert!(!eventually(|| listening(port)));
+        for _ in 0..2 {
+            server.set_wanted(true);
+            assert!(eventually(|| listening(port)));
+            let (mut ws, _) = tungstenite::connect(format!("ws://127.0.0.1:{port}/")).unwrap();
+            let hello = format!(r#"{{"type":"hello","token":"{TOKEN}"}}"#);
+            ws.send(Message::text(hello)).unwrap();
+            assert!(eventually(|| server.is_connected()));
+            server.set_wanted(false);
+            assert!(eventually(|| !server.is_connected() && !listening(port)));
+            assert!(ws.read().is_err());
+        }
     }
 
     #[test]
