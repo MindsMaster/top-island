@@ -43,8 +43,14 @@ pub fn md5_hex(s: &str) -> String {
     hex::encode(md5::Md5::digest(s.as_bytes()))
 }
 
-/// 群聊正文前缀 wxid_xxx:\n
-pub fn strip_sender_prefix(content: &str) -> String {
+/// 群聊正文前缀 账号:\n
+pub fn strip_sender_prefix(sender: &str, content: &str) -> String {
+    if !sender.is_empty() {
+        let text = content
+            .strip_prefix(sender)
+            .and_then(|c| c.strip_prefix(":\n"));
+        return text.unwrap_or(content).to_string();
+    }
     static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     let re = RE.get_or_init(|| {
         regex::Regex::new(r"^(wxid_[0-9a-zA-Z_-]+|gh_[0-9a-zA-Z_-]+|[0-9]+@chatroom):\n?")
@@ -81,11 +87,11 @@ pub fn placeholder_for(local_type: i64) -> Option<&'static str> {
     }
 }
 
-pub fn body_for(local_type: i64, decoded_content: &str) -> String {
+pub fn body_for(local_type: i64, sender: &str, decoded_content: &str) -> String {
     if let Some(p) = placeholder_for(local_type) {
         return p.to_string();
     }
-    let content = strip_sender_prefix(decoded_content);
+    let content = strip_sender_prefix(sender, decoded_content);
     if local_type == 1 {
         return content;
     }
@@ -364,7 +370,7 @@ fn push_message(
         },
         _ => String::new(),
     };
-    let body = body_for(local_type, &decoded);
+    let body = body_for(local_type, &sender_username, &decoded);
     let content: String = body.chars().take(CONTENT_MAX_CHARS).collect();
     out.push(RawMessage {
         table: table.to_string(),
@@ -608,27 +614,45 @@ mod tests {
     }
 
     #[test]
+    fn group_sender_prefix_is_dropped_for_any_account_name() {
+        let conn = memory_conn();
+        conn.execute("CREATE TABLE Name2Id (user_name TEXT)", [])
+            .unwrap();
+        insert_name2id(&conn, 7, "zhangsan123");
+        let table = format!("Msg_{}", md5_hex("12345@chatroom"));
+        make_msg_table(&conn, &table);
+        insert_msg(&conn, &table, 1, 1000, 7, "zhangsan123:\n你好");
+        insert_msg(&conn, &table, 2, 1001, 7, "zhangsan123:\nwxid_a:\n你好");
+        insert_msg(&conn, &table, 3, 1002, 7, "wxid_a:\n你好");
+        insert_msg(&conn, &table, 4, 1003, 9, "wxid_a:\n你好");
+
+        let msgs = read_messages_from(&conn, 0, "wxid_me");
+        let texts: Vec<&str> = msgs.iter().map(|m| m.content.as_str()).collect();
+        assert_eq!(texts, ["你好", "wxid_a:\n你好", "wxid_a:\n你好", "你好"]);
+    }
+
+    #[test]
     fn body_for_unknown_type_keeps_real_content() {
-        let got = body_for(987654321, "真正的重要内容");
+        let got = body_for(987654321, "", "真正的重要内容");
         assert_eq!(got, "真正的重要内容");
     }
 
     #[test]
     fn body_for_unknown_type_without_content_falls_back_to_placeholder() {
-        assert_eq!(body_for(987654321, ""), "[消息]");
+        assert_eq!(body_for(987654321, "", ""), "[消息]");
     }
 
     #[test]
     fn body_for_known_types_uses_placeholder() {
-        assert_eq!(body_for(3, "binary image data"), "[图片]");
-        assert_eq!(body_for(244813135921, "ignored"), "[引用消息]");
+        assert_eq!(body_for(3, "", "binary image data"), "[图片]");
+        assert_eq!(body_for(244813135921, "", "ignored"), "[引用消息]");
     }
 
     #[test]
     fn body_for_text_strips_group_sender_prefix() {
-        assert_eq!(body_for(1, "wxid_sender:\n实际内容"), "实际内容");
-        assert_eq!(body_for(1, "12345@chatroom:内容"), "内容");
-        assert_eq!(body_for(1, "普通消息"), "普通消息");
+        assert_eq!(body_for(1, "", "wxid_sender:\n实际内容"), "实际内容");
+        assert_eq!(body_for(1, "", "12345@chatroom:内容"), "内容");
+        assert_eq!(body_for(1, "", "普通消息"), "普通消息");
     }
 
     #[test]
@@ -752,7 +776,7 @@ mod tests {
 
     #[test]
     fn strip_prefix_also_handles_gh_accounts() {
-        assert_eq!(strip_sender_prefix("gh_ab12cd:\n通知"), "通知");
+        assert_eq!(strip_sender_prefix("", "gh_ab12cd:\n通知"), "通知");
     }
 
     #[test]
