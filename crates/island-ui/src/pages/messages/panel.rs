@@ -314,21 +314,15 @@ impl Render for Panel {
                             )
                             .height(|_| ROW),
                         )
-                        .child(
-                            div()
-                                .flex()
-                                .justify_center()
-                                .mt(px(3.0))
-                                .mb(px(-5.0))
-                                .child(
-                                    TextButton::new("clear", s::messages_clear(look.lang))
-                                        .on_click(move |_, _, cx| {
-                                            clear.update(cx, |s, cx| {
-                                                s.act(cx, |model, _, out| model.notices.clear(out));
-                                            });
-                                        }),
-                                ),
-                        ),
+                        .child(div().flex().justify_center().mt(px(3.0)).child(
+                            TextButton::new("clear", s::messages_clear(look.lang)).on_click(
+                                move |_, _, cx| {
+                                    clear.update(cx, |s, cx| {
+                                        s.act(cx, |model, _, out| model.notices.clear(out));
+                                    });
+                                },
+                            ),
+                        )),
                 ),
             )
             .when(self.full.target() == 0.0, |el| {

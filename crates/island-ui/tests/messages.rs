@@ -320,6 +320,23 @@ fn hidden_content_keeps_its_size() {
 }
 
 #[test]
+fn clear_button_keeps_its_whole_ring() {
+    let mut s = page();
+    s.keys("shift-tab");
+    s.settle();
+    let shot = s.shot().unwrap();
+    let at = s.bounds("clear");
+    let edge = |x: Pixels| f32::from(x).round() as u32;
+    let row = |y: u32| -> Vec<_> {
+        let columns = edge(at.left())..edge(at.right());
+        columns.map(|x| *shot.get_pixel(x, y)).collect()
+    };
+    let top = row(edge(at.top()));
+    assert!(top != row(edge(at.top()) + 4));
+    assert!(top == row(edge(at.bottom()) - 1));
+}
+
+#[test]
 fn tab_walks_past_the_visible_rows() {
     let mut s = page();
     many(&mut s, 12);
