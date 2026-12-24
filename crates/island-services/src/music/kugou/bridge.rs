@@ -38,8 +38,6 @@ struct Shared {
 pub struct KugouBridgeProvider {
     server: BridgeServer,
     shared: Arc<Mutex<Shared>>,
-    /// 识别进度条偶有落空 按曲目沿用
-    last_duration: Mutex<Option<(String, i64)>>,
 }
 
 impl KugouBridgeProvider {
@@ -63,11 +61,7 @@ impl KugouBridgeProvider {
             move || *on_close.lock().unwrap_or_else(|e| e.into_inner()) = Shared::default(),
             on_change,
         );
-        Self {
-            server,
-            shared,
-            last_duration: Mutex::new(None),
-        }
+        Self { server, shared }
     }
 
     fn shared(&self) -> std::sync::MutexGuard<'_, Shared> {
@@ -96,15 +90,8 @@ impl MusicProvider for KugouBridgeProvider {
         if !self.server.is_connected() {
             return None;
         }
-        let mut p = self.shared().progress?;
-        let base = base?.clone();
-        let track = format!("{}|{}", base.title, base.artist);
-        let mut last = self.last_duration.lock().unwrap_or_else(|e| e.into_inner());
-        match p.duration_ms {
-            Some(d) => *last = Some((track, d)),
-            None => p.duration_ms = last.as_ref().filter(|(t, _)| *t == track).map(|(_, d)| *d),
-        }
-        Some(merge(base, p))
+        let p = self.shared().progress?;
+        Some(merge(base?.clone(), p))
     }
 
     fn lyrics(&self, state: &ProviderState) -> Option<LocalLyrics> {
@@ -225,9 +212,8 @@ mod tests {
         assert_eq!(parse(r#"{"type":"progress","positionMs":5}"#), None);
     }
 
-    #[test]
-    fn merge_overrides_timeline_but_keeps_track() {
-        let base = ProviderState {
+    fn base() -> ProviderState {
+        ProviderState {
             is_playing: true,
             title: "Here With You".into(),
             artist: "Electus".into(),
@@ -240,14 +226,31 @@ mod tests {
             duration_ms: None,
             seek_supported: false,
             artwork_url: None,
+        }
+    }
+
+    #[test]
+    fn unidentified_slider_means_no_duration_and_no_seek() {
+        let p = Progress {
+            position_ms: 900,
+            anchor_epoch_ms: 9_000,
+            playing: true,
+            duration_ms: None,
         };
+        let s = merge(base(), p);
+        assert_eq!(s.duration_ms, None);
+        assert!(!s.seek_supported);
+    }
+
+    #[test]
+    fn merge_overrides_timeline_but_keeps_track() {
         let p = Progress {
             position_ms: 47_503,
             anchor_epoch_ms: 9_000,
             playing: false,
             duration_ms: Some(279_370),
         };
-        let s = merge(base, p);
+        let s = merge(base(), p);
         assert_eq!(s.title, "Here With You");
         assert_eq!(s.position_ms, 47_503);
         assert_eq!(s.duration_ms, Some(279_370));
