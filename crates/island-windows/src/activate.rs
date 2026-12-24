@@ -78,7 +78,7 @@ pub fn activate_toast(aumid: &str, launch: &str, atype: &str) -> String {
         if shell_open(launch, None) {
             return "protocol".into();
         }
-        eprintln!("[notify] protocol 直开失败，继续走激活链: {launch}");
+        eprintln!("[notify] protocol 直开失败，继续走激活链({aumid})");
     }
 
     if let Some(clsid) = custom_activator(aumid) {

@@ -22,14 +22,14 @@ fn fetch_json(url: &str) -> Option<serde_json::Value> {
     let mut resp = match agent().get(url).header("User-Agent", UA).call() {
         Ok(r) => r,
         Err(e) => {
-            eprintln!("[music:lyrics] 请求失败 ({url}): {e}");
+            eprintln!("[music:lyrics] 请求失败: {e}");
             return None;
         }
     };
     match resp.body_mut().read_json::<serde_json::Value>() {
         Ok(v) => Some(v),
         Err(e) => {
-            eprintln!("[music:lyrics] 响应不是 JSON ({url}): {e}");
+            eprintln!("[music:lyrics] 响应不是 JSON: {e}");
             None
         }
     }
