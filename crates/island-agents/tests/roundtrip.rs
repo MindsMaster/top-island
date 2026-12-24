@@ -229,6 +229,25 @@ fn test_message_names_the_project_it_ran_in() {
 }
 
 #[test]
+fn test_message_fails_when_another_program_holds_the_port() {
+    for answer in ["", "220 ready\n"] {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let (mut conn, _) = listener.accept().unwrap();
+            conn.write_all(answer.as_bytes()).unwrap();
+            let _ = std::io::copy(&mut conn, &mut std::io::sink());
+        });
+        let test = Command::new(EXE)
+            .arg("test")
+            .env("TOP_ISLAND_PORT", port.to_string())
+            .output()
+            .unwrap();
+        assert!(!test.status.success(), "{answer:?}");
+    }
+}
+
+#[test]
 fn planner_tools_follow_access_and_calls_are_answered() {
     let (server, rx, port) = island(AgentsConfig::default());
     let mut agent = Agent::start(EXE, port, &["mcp"]);

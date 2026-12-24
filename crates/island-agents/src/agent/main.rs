@@ -19,7 +19,7 @@ fn main() {
             if link::send_test() {
                 println!("ok: Top Island received the test message");
             } else {
-                println!("failed: Top Island is not running");
+                println!("failed: Top Island is not running or did not answer");
                 std::process::exit(1);
             }
         }

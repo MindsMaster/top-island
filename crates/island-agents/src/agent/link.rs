@@ -208,9 +208,16 @@ pub fn send_test() -> bool {
         "step": 1,
         "finished": true,
     });
-    let sent = writeln!(c, "{frame}").is_ok();
+    let mut line = String::new();
+    let _ = c.set_read_timeout(Some(CALL_WAIT));
+    let _ = writeln!(c, "{frame}");
+    let _ = BufReader::new(&c).read_line(&mut line);
+    let reply: Value = serde_json::from_str(&line).unwrap_or_default();
+    if reply["t"] != "access" {
+        return false;
+    }
     std::thread::sleep(Duration::from_secs(3));
-    sent
+    true
 }
 
 pub fn send_hook(event: &str) {
