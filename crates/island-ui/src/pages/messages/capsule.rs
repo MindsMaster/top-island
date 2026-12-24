@@ -1,11 +1,11 @@
 use gpui::prelude::*;
-use gpui::{div, px, Context, Div, Entity, Font, FontWeight, SharedString, TextRun, Window};
+use gpui::{div, px, Context, Div, Entity, FontWeight, SharedString, Window};
 use island_state::notices::{Mask, Notice};
 use island_state::Mode;
 
 use super::avatar::{smudge, Face};
 use super::line;
-use crate::look::{ui_font, Look, Palette};
+use crate::look::{Look, Palette};
 use crate::morph::{shared, Pose};
 use crate::motion::{Spring, FULL, HOVER};
 use crate::pages::cap;
@@ -41,29 +41,27 @@ pub struct Capsule {
     words: Option<Words>,
     old: Option<Old>,
     quick: bool,
-    width: f32,
     t: Spring,
     close: Spring,
 }
 
 impl Capsule {
-    pub fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        cx.observe_in(&store, window, Self::take).detach();
+    pub fn new(store: Entity<Store>, _: &mut Window, cx: &mut Context<Self>) -> Self {
+        cx.observe(&store, Self::take).detach();
         let now = cx.background_executor().now();
         let mut this = Self {
             store: store.clone(),
             words: None,
             old: None,
             quick: false,
-            width: 0.0,
             t: Spring::at(FULL, now),
             close: Spring::at(0.0, now),
         };
-        this.take(store, window, cx);
+        this.take(store, cx);
         this
     }
 
-    fn take(&mut self, store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) {
+    fn take(&mut self, store: Entity<Store>, cx: &mut Context<Self>) {
         let store = store.read(cx);
         // 收走后照旧淡出
         let Some(notice) = &store.model.notices.popup else {
@@ -72,7 +70,6 @@ impl Capsule {
         let now = cx.background_executor().now();
         let next = words(notice, store);
         let quick = store.model.view.mode == Mode::Quick;
-        self.width = width(&next, window);
         self.quick = quick;
         self.close.aim(if quick { FULL } else { 0.0 }, HOVER, now);
         let words = self.words.replace(next.clone());
@@ -101,32 +98,6 @@ fn words(notice: &Notice, store: &Store) -> Words {
             .map_or_else(|| s::notify_private_body(store.lang()).into(), line),
         masked: mask.blur_name,
     }
-}
-
-fn width(words: &Words, window: &Window) -> f32 {
-    let measure = |text: &SharedString, weight: FontWeight| {
-        let run = TextRun {
-            len: text.len(),
-            font: Font {
-                weight,
-                ..ui_font()
-            },
-            color: gpui::black(),
-            background_color: None,
-            underline: None,
-            strikethrough: None,
-        };
-        let system = window.text_system();
-        let line = system.shape_line(text.clone(), px(14.0), &[run], None);
-        f32::from(line.width())
-    };
-    let name = measure(&words.name, FontWeight::SEMIBOLD).min(NAME);
-    let body = match &words.body {
-        body if body.is_empty() => 0.0,
-        body => GAP + measure(body, FontWeight::NORMAL),
-    };
-    let left = LEFT + AVATAR + GAP + RIGHT;
-    left + (name + body).min(WORDS)
 }
 
 impl Words {
@@ -197,12 +168,13 @@ impl Render for Capsule {
         let rest = (0.0, 1.0);
         let face = words.face.clone();
         let close = self.close.value() / FULL;
+        let room = if self.quick { ENDS } else { 0.0 };
         let live = self.quick && self.store.read(cx).still;
 
         cap()
             .relative()
             .pl(px(LEFT))
-            .pr(px(RIGHT + if self.quick { ENDS } else { 0.0 }))
+            .pr(px(RIGHT + room))
             .child(
                 div()
                     .relative()
@@ -241,7 +213,7 @@ impl Render for Capsule {
                     div()
                         .absolute()
                         .top(px(4.0))
-                        .left(px(self.width + ENDS - 36.0))
+                        .right(px(room - ENDS + 4.0))
                         .opacity(close)
                         .child(if live {
                             button.on_click(move |_, _, cx| {
