@@ -399,11 +399,11 @@ impl TextInput {
             cx.on_blur(&focus, window, |this, window, cx| {
                 if let Some(range) = this.marked.clone() {
                     let spelled = if this.search {
-                        ""
+                        String::new()
                     } else {
-                        &this.text[range.clone()]
+                        this.text[range.clone()].to_string()
                     };
-                    this.replace(range, &spelled.to_string(), window, cx);
+                    this.replace(range, &spelled, window, cx);
                 }
                 this.blink = None;
                 this.selecting = false;
