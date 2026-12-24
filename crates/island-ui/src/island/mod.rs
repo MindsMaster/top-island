@@ -129,7 +129,6 @@ pub struct Island {
     peeking: bool,
     asking: Option<f32>,
     before: f32,
-    quick: f32,
     returning: bool,
     alert: Option<Alert>,
     alerted: bool,
@@ -205,7 +204,6 @@ impl Island {
             peeking: false,
             asking: None,
             before: REST,
-            quick: QUICK,
             returning: false,
             alert: None,
             alerted: false,
@@ -524,12 +522,6 @@ impl Island {
         self.returning = last == Key::Status;
         if key == Key::Status {
             self.asking = None;
-            // 缩窄后鼠标仍在条内 不压按钮
-            let middle = window.viewport_size().width / 2.0;
-            let aside = f32::from(window.mouse_position().x - middle).abs();
-            let wide = (aside + ENDS + INSET * 2.0) * 2.0;
-            let most = (self.before + ENDS * 2.0).min(WIDEST);
-            self.quick = wide.min(most).max(QUICK);
         }
         self.stage.shoot(feel);
         // 窗口藏着时不画 只能在这里清
@@ -624,7 +616,12 @@ impl Island {
         } else {
             let width = self.width.target();
             let pill = centered(width, TOP, TOP + CAP);
-            (vec![pill], centered(width, 0.0, TOP + CAP))
+            // 条变窄后仍按原胶囊范围算悬停
+            let reach = match self.live().key {
+                Key::Status => width.max(self.before),
+                _ => width,
+            };
+            (vec![pill], centered(reach, 0.0, TOP + CAP))
         };
         Hot {
             interactive: (!whole).then_some(parts),

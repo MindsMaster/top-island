@@ -79,7 +79,7 @@ impl Island {
         cap()
             .gap(px(12.0))
             .pr(px(4.0))
-            .min_w(px(self.quick))
+            .min_w(px(QUICK))
             .children(sky)
             .child(shared("time", Pose::text(14.0), move |pose| {
                 div()
