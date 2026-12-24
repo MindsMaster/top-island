@@ -134,6 +134,11 @@ pub fn clear() -> AppResult<()> {
     let bak = store().path.with_file_name("store.json.bak");
     crate::paths::remove(&bak)?;
     let _ = std::fs::remove_dir_all(store().path.with_file_name("watchdog"));
+    // 文件名见 app 的 logfile.rs
+    let log = std::env::temp_dir().join("top-island.log");
+    let _ = std::fs::remove_file(log.with_extension("old.log"));
+    // 重启后会改名为旧日志
+    let _ = File::options().write(true).truncate(true).open(&log);
     CLEARED.store(true, Ordering::Relaxed);
     Ok(())
 }

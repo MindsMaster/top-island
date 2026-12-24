@@ -27,6 +27,7 @@ impl log::Log for Stderr {
 
 /// 接住各处的 eprintln
 pub fn init() {
+    // 清空数据时按此名删除 见 persist.rs
     let path = std::env::temp_dir().join("top-island.log");
     let _ = std::fs::rename(&path, path.with_extension("old.log"));
     // 须为追加 截断后才从头写
