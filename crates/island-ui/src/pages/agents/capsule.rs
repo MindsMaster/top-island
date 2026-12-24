@@ -13,7 +13,7 @@ use super::mark::Mark;
 use super::meter::{small, Meter};
 use super::turn::Turn;
 use crate::look::{icon, Look};
-use crate::morph::{shared, Pose};
+use crate::morph::{face, shared, Pose};
 use crate::motion::Fade;
 use crate::pages::{cap, cap_text, SETTLE};
 use crate::widgets::{Button, LongText};
@@ -169,14 +169,15 @@ impl Capsule {
         cap()
             .child(shared("bar", bar, move |pose| meter.clone().pose(pose)).stretch())
             .child(shared("stage", Pose::text(SIZE), move |pose| {
-                let wide = TEXT * pose.height / SIZE;
+                let size = face(pose.height);
+                let wide = TEXT * size / SIZE;
                 let text = Turn::new("stage", text.clone(), move |id, text| {
                     let line = LongText::new(id, text).play(quick);
                     div().max_w(px(wide)).child(line)
                 });
                 div()
                     .debug_selector(|| "stage".into())
-                    .text_size(px(pose.height))
+                    .text_size(px(size))
                     .child(text)
             }))
             .children(extra)

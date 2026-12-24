@@ -414,6 +414,44 @@ fn days_later_it_still_rests() {
     }
 }
 
+/// 每个字号都会在字形缓存里留一份
+#[test]
+fn flying_text_uses_few_sizes() {
+    for (page, name, most) in [
+        (Page::Alarm, "remain", 90),
+        (Page::Agents, "stage", 20),
+        (Page::Music, "lyric", 20),
+    ] {
+        let mut s = Stage::full(DARK, 8.0).unwrap();
+        s.data(|store, cx| {
+            store.act(cx, |m, now, _| {
+                m.alarms.cancel();
+                if page != Page::Music {
+                    m.music = Default::default();
+                }
+                if page == Page::Alarm {
+                    m.alarms.start(now);
+                }
+            });
+            if page != Page::Agents {
+                agents_sample::show(store, vec![], 12, cx);
+            }
+        });
+        s.open(page);
+        s.change(|i, window, cx| i.collapse(window, cx));
+        let mut seen = Vec::new();
+        for _ in 0..400 {
+            s.cx.background_executor()
+                .advance_clock(Duration::from_millis(1));
+            s.cx.run_until_parked_with_frame();
+            seen.push(s.bounds(name).size.height);
+        }
+        seen.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        seen.dedup();
+        assert!((10..most).contains(&seen.len()), "{name} {}", seen.len());
+    }
+}
+
 #[test]
 fn companion_dots_grow_in() {
     for reduced in [false, true] {

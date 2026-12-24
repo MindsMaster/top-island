@@ -12,6 +12,12 @@ use gpui::{
 use crate::motion::{Feel, Spring, CLOSE, FINE, SWAP};
 
 const RISE: f32 = 3.0;
+/// 字形缓存不会清 字号须分档
+const STEP: f32 = 0.4;
+
+pub fn face(size: f32) -> f32 {
+    (size / STEP).round() * STEP
+}
 
 /// 有文字的 height 填字号 width 随意
 #[derive(Debug, Clone, Copy, PartialEq)]

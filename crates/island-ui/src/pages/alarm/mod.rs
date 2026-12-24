@@ -3,7 +3,7 @@ use gpui::{div, px, relative, App, SharedString};
 use island_state::tone::TIMER;
 
 use crate::look::Look;
-use crate::morph::{shared, Pose, Shared};
+use crate::morph::{face, shared, Pose, Shared};
 use crate::widgets::Digits;
 use crate::Store;
 
@@ -28,16 +28,13 @@ fn remain(store: &Store, size: f32, cx: &App) -> Shared {
     };
     let text = SharedString::from(alarms.digits(&store.now(cx)));
     shared("remain", Pose::text(size), move |pose| {
+        let size = face(pose.height);
         let digits = Digits::new(text.clone());
         div()
             .debug_selector(|| "remain".into())
-            .text_size(px(pose.height))
+            .text_size(px(size))
             .line_height(relative(1.0))
             .text_color(ink)
-            .child(if pose.height > 14.0 {
-                digits.huge()
-            } else {
-                digits
-            })
+            .child(if size > 14.0 { digits.huge() } else { digits })
     })
 }

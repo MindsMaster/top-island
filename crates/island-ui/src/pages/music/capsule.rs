@@ -3,7 +3,7 @@ use gpui::{div, px, Context, Entity, SharedString, Window};
 
 use super::{cover, tinted, LYRIC};
 use crate::look::Look;
-use crate::morph::{shared, Pose};
+use crate::morph::{face, shared, Pose};
 use crate::pages::{cap, cap_text};
 use crate::widgets::Roll;
 use crate::Store;
@@ -45,11 +45,12 @@ impl Render for Capsule {
                 window,
             ))
             .child(shared(LYRIC, Pose::text(14.0), move |pose| {
+                let size = face(pose.height);
                 let tint = if sung { tint } else { c.ink_1 };
                 cap_text()
                     .debug_selector(|| "lyric".into())
-                    .text_size(px(pose.height))
-                    .max_w(px(196.0 * pose.height / 14.0))
+                    .text_size(px(size))
+                    .max_w(px(196.0 * size / 14.0))
                     .text_color(tinted(c.ink_1, tint, pose.height, 20.0))
                     .child(div().child(Roll::new("lyric", text.clone())))
             }))

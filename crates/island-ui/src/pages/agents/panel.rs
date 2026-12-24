@@ -13,7 +13,7 @@ use super::steps::Steps;
 use super::turn::Turn;
 use super::words::wrap;
 use crate::look::{ui_font, Look, Skin};
-use crate::morph::{shared, Pose};
+use crate::morph::{face, shared, Pose};
 use crate::motion::{Spring, FULL, SWAP};
 use crate::pages::{turn, BODY};
 use crate::widgets::{Button, LongText, Scroll};
@@ -283,7 +283,7 @@ impl Title {
 
     /// 整块按字号一起缩放 换行处不变
     fn draw(self, text: SharedString, pose: Pose) -> Turn {
-        let k = pose.height / self.size;
+        let k = face(pose.height) / self.size;
         Turn::new("stage", text, move |_, text| {
             let last = self.most - 1;
             let lines = text.split('\n').map(|line| line.to_owned()).enumerate();

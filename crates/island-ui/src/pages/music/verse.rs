@@ -7,13 +7,12 @@ use gpui::{
 };
 
 use crate::look::ui_font;
+use crate::morph::face;
 
 pub const SIZE: f32 = 20.0;
 const LINE: f32 = 28.0;
 const WIDTH: f32 = 236.0;
 const ROWS: usize = 2;
-/// 字形缓存不会清 字号须分档
-const STEP: f32 = 0.4;
 
 #[derive(Debug, Clone)]
 pub struct Verse(Rc<[SharedString]>);
@@ -82,7 +81,7 @@ impl Verse {
         canvas(
             |_, _, _| {},
             move |bounds, (), window, _| {
-                let face = px((size / STEP).round() * STEP);
+                let face = px(face(size));
                 for (i, (row, shown)) in rows.iter().zip(shown).enumerate() {
                     if shown <= 0.0 {
                         continue;
