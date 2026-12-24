@@ -254,6 +254,10 @@ pub struct Weather {
     loading: bool,
     refetch: bool,
     target: Option<WeatherCity>,
+    /// 正在拉取的城市 自动定位为 None
+    asked: Option<String>,
+    /// 现有数据所属的城市
+    owner: Option<String>,
     lang: Lang,
     due: i64,
 }
@@ -277,6 +281,8 @@ impl Weather {
             loading: false,
             refetch: false,
             target: active_city(config).cloned(),
+            asked: None,
+            owner: None,
             lang,
             due: now + REFRESH_MS,
         };
@@ -287,13 +293,16 @@ impl Weather {
     /// 换语言不重取 下次刷新生效
     pub fn configure(&mut self, config: &WeatherConfig, lang: Lang, out: &mut Vec<Command>) {
         self.lang = lang;
-        let target = active_city(config).cloned();
-        let id = |c: &Option<WeatherCity>| c.as_ref().map(|c| c.id.clone());
-        let moved = id(&target) != id(&self.target);
-        self.target = target;
-        if moved {
+        let old = self.target_id();
+        self.target = active_city(config).cloned();
+        if self.target_id() != old {
+            self.failures = 0;
             self.fetch(out);
         }
+    }
+
+    fn target_id(&self) -> Option<String> {
+        self.target.as_ref().map(|c| c.id.clone())
     }
 
     pub fn next(&self) -> i64 {
@@ -315,6 +324,7 @@ impl Weather {
         }
         self.loading = true;
         self.failed = false;
+        self.asked = self.target_id();
         out.push(Command::Weather(
             self.target.clone().map(Box::new),
             self.lang,
@@ -340,6 +350,7 @@ impl Weather {
         } else {
             self.due = now + REFRESH_MS;
             self.failures = 0;
+            self.owner = self.asked.take();
             self.city = reply.city;
         }
         if self.view == View::Rain && self.rain().is_none() {
@@ -408,9 +419,10 @@ impl Weather {
 
     pub fn desc(&self) -> Desc<'_> {
         match (&self.cap, self.code) {
+            (None, None) if self.failed => Desc::Failed,
+            _ if self.failed && self.owner != self.target_id() => Desc::Failed,
             (Some(cap), _) => Desc::Cap(cap),
             (None, Some(code)) => Desc::Code(code),
-            (None, None) if self.failed => Desc::Failed,
             (None, None) => Desc::Loading,
         }
     }
@@ -782,6 +794,34 @@ mod tests {
     fn failure_with_nothing_to_show_is_told() {
         let mut w = start(&config(true, "auto"));
         w.take(reply(WeatherData::Failed), now(), &mut Vec::new());
+        assert_eq!(w.desc(), Desc::Failed);
+    }
+
+    #[test]
+    fn failure_after_switching_city_is_told() {
+        let mut w = start(&config(true, "a"));
+        let mut out = Vec::new();
+        w.take(reply(WeatherData::Msn(msn())), now(), &mut out);
+        for _ in 0..3 {
+            w.fetch(&mut out);
+            w.take(reply(WeatherData::Failed), now(), &mut out);
+        }
+        assert_eq!(w.desc(), Desc::Cap("多云"));
+        w.configure(&config(true, "b"), Lang::Zh, &mut out);
+        w.take(reply(WeatherData::Failed), now(), &mut out);
+        assert_eq!((w.desc(), w.next()), (Desc::Failed, now() + RETRY_MS));
+        w.configure(&config(true, "a"), Lang::Zh, &mut out);
+        w.take(reply(WeatherData::Failed), now(), &mut out);
+        assert_eq!(w.desc(), Desc::Cap("多云"));
+    }
+
+    #[test]
+    fn a_late_answer_does_not_stand_in_for_the_new_city() {
+        let mut w = start(&config(true, "a"));
+        let mut out = Vec::new();
+        w.configure(&config(true, "b"), Lang::Zh, &mut out);
+        w.take(reply(WeatherData::Msn(msn())), now(), &mut out);
+        w.take(reply(WeatherData::Failed), now(), &mut out);
         assert_eq!(w.desc(), Desc::Failed);
     }
 
