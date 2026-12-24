@@ -1,19 +1,24 @@
 use std::cell::Cell;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Once;
 
 use windows::core::BOOL;
-use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DWMWINDOWATTRIBUTE,
 };
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
 };
+use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::Shell::{SHQueryUserNotificationState, QUNS_RUNNING_D3D_FULL_SCREEN};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const SETTLE_MS: u32 = 150;
+const RECHECK: u32 = WM_APP;
+
+static WATCHER: AtomicU32 = AtomicU32::new(0);
 
 /// 桌面 任务视图与 Alt+Tab
 const SHELL_CLASSES: [&str; 5] = [
@@ -40,6 +45,14 @@ pub fn start_watch(island: isize, on_change: impl Fn(bool) + Send + 'static) {
     });
 }
 
+/// 岛换屏后没有窗口事件
+pub fn recheck() {
+    let watcher = WATCHER.load(Ordering::Relaxed);
+    if watcher != 0 {
+        let _ = unsafe { PostThreadMessageW(watcher, RECHECK, WPARAM(0), LPARAM(0)) };
+    }
+}
+
 fn watch_loop(island: isize, on_change: impl Fn(bool)) {
     let island = HWND(island as *mut _);
     let mut full = HWND::default();
@@ -53,9 +66,14 @@ fn watch_loop(island: isize, on_change: impl Fn(bool)) {
             return;
         }
         crate::input::foreground_changed(GetForegroundWindow());
+        WATCHER.store(GetCurrentThreadId(), Ordering::Relaxed);
         schedule();
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).into() {
+            if msg.message == RECHECK {
+                schedule();
+                continue;
+            }
             if msg.message != WM_TIMER {
                 DispatchMessageW(&msg);
                 continue;

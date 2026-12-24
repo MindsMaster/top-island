@@ -259,6 +259,7 @@ async fn open(
         if let Err(e) = overlay::place(hwnd, &display, (WINDOW.width, WINDOW.height)) {
             eprintln!("[app] 摆放失败: {e}");
         }
+        fullscreen::recheck();
         panel.follow(&layout, moved, cx);
         let hot = island.read_with(cx, |i, _| i.hot().cloned());
         if let Ok(Some(hot)) = hot {
