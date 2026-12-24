@@ -185,15 +185,10 @@ pub fn current_state() -> MusicState {
         *last = Some(next);
         next
     };
-    let track = if r.title.is_empty() {
-        fallback_track(&src.source_app_id)
-    } else {
-        r.title
-    };
     MusicState {
         provider: enhancer.map_or("smtc", |e| e.name()).to_string(),
         is_playing: src.is_playing,
-        track: Some(track),
+        track: (!r.title.is_empty()).then_some(r.title),
         artist: (!r.artist.is_empty()).then_some(r.artist),
         album: r.album,
         song_id: src.song_id.as_ref().map(SongRef::key),
@@ -229,27 +224,8 @@ fn gather(enhancers: &[&'static dyn MusicProvider], mut bases: Vec<ProviderState
         state,
         enhancer: None,
     }));
+    out.retain(|s| !s.state.title.is_empty() || s.state.song_id.is_some());
     out
-}
-
-fn fallback_track(source_app_id: &str) -> String {
-    let tail = if source_app_id.contains('.') {
-        source_app_id
-            .rsplit('.')
-            .next()
-            .unwrap_or(source_app_id)
-            .to_string()
-    } else {
-        source_app_id
-            .chars()
-            .rev()
-            .take(30)
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .collect()
-    };
-    format!("SMTC: {tail}")
 }
 
 /// 键为网址或 hash 不符即切歌
@@ -339,9 +315,22 @@ mod tests {
     }
 
     #[test]
-    fn fallback_track_uses_aumid_tail_or_last_30_chars() {
-        assert_eq!(fallback_track("cloudmusic.exe"), "SMTC: exe");
-        let long = "a".repeat(40);
-        assert_eq!(fallback_track(&long), format!("SMTC: {}", "a".repeat(30)));
+    fn a_player_with_nothing_loaded_is_not_shown() {
+        let session = |title: &str| ProviderState {
+            title: title.into(),
+            source_app_id: "cloudmusic.exe".into(),
+            is_playing: false,
+            artist: String::new(),
+            album: None,
+            song_id: None,
+            position_ms: 0,
+            anchor_epoch_ms: 0,
+            rate: 0.0,
+            duration_ms: None,
+            seek_supported: false,
+            artwork_url: None,
+        };
+        assert!(gather(&[], vec![session("")]).is_empty());
+        assert_eq!(gather(&[], vec![session("a")]).len(), 1);
     }
 }
