@@ -1,11 +1,11 @@
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
 use gpui::{
-    canvas, div, linear_color_stop, linear_gradient, point, px, AnyElement, App, Bounds, Div,
-    ElementId, Hsla, Pixels, ScrollDelta, ScrollEvent, ScrollHandle, StyleRefinement, Task, Window,
+    canvas, div, linear_color_stop, linear_gradient, point, px, AnyElement, App, Div, ElementId,
+    Hsla, ScrollDelta, ScrollEvent, ScrollHandle, StyleRefinement, Task, Window,
 };
 
 use super::{grab, run, Grab, FULL};
@@ -37,6 +37,8 @@ pub struct Scroll {
 struct State {
     handle: ScrollHandle,
     at: Spring,
+    /// 内容里还没滚到的一段
+    want: Option<(f32, f32)>,
     hovered: bool,
     held: Rc<Cell<bool>>,
     grip: f32,
@@ -47,6 +49,23 @@ struct State {
 impl State {
     fn max(&self) -> f32 {
         self.handle.max_offset().y.into()
+    }
+
+    fn follow(&mut self, now: Instant) {
+        let Some(want) = self.want else {
+            return;
+        };
+        let max = self.max();
+        let to = reach(
+            self.at.value(),
+            self.handle.bounds().size.height.into(),
+            want,
+        );
+        self.at.aim(to.clamp(0.0, max), GLIDE, now);
+        // 分数缩放下取整后总差一点
+        if to < max + 1.0 {
+            self.want = None;
+        }
     }
 }
 
@@ -105,6 +124,7 @@ impl RenderOnce for Scroll {
         let state = window.use_keyed_state((self.id.clone(), "at"), cx, |_, _| State {
             handle: ScrollHandle::new(),
             at: Spring::at(0.0, now),
+            want: None,
             hovered: false,
             held: Rc::default(),
             grip: 0.0,
@@ -115,6 +135,7 @@ impl RenderOnce for Scroll {
             let max = state.max();
             let shown = self.bar && max > 0.0 && (state.hovered || state.held.get());
             state.thumb.aim(if shown { FULL } else { 0.0 }, HOVER, now);
+            state.follow(now);
             run(&mut [&mut state.at, &mut state.thumb], window, cx);
             if state.at.value() > max {
                 state.at.place(max, now);
@@ -181,6 +202,7 @@ impl RenderOnce for Scroll {
                         ScrollDelta::Pages(_) => true,
                     };
                     state.rest = None;
+                    state.want = None;
                     if notch {
                         state.at.aim(whole(to).clamp(0.0, max), GLIDE, now);
                     } else {
@@ -206,7 +228,10 @@ impl RenderOnce for Scroll {
                     let now = cx.background_executor().now();
                     let y = f32::from(at.y - state.handle.bounds().top());
                     match phase {
-                        Grab::Start => state.grip = y - top,
+                        Grab::Start => {
+                            state.grip = y - top;
+                            state.want = None;
+                        }
                         Grab::End | Grab::Cancel => {
                             state.at.aim(whole(state.at.value()), GLIDE, now);
                         }
@@ -242,15 +267,16 @@ impl RenderOnce for Scroll {
                         cx.defer(move |cx| cx.notify(follow));
                     }
                     if let Some(want) = window.take_autoscroll() {
-                        let by = reach(view_of.bounds(), want);
-                        // 分数缩放下取整后总差一点
-                        if by.abs() >= 1.0 {
+                        let view = view_of.bounds();
+                        let from = at + f32::from(want.top() - view.top());
+                        let want = (from, from + f32::from(want.size.height));
+                        let by = reach(at, view.size.height.into(), want) - at;
+                        if by.abs() >= 1.0 || follow.read(cx).want.is_some() {
                             let follow = follow.clone();
                             cx.defer(move |cx| {
                                 follow.update(cx, |state, cx| {
-                                    let now = cx.background_executor().now();
-                                    let to = (state.at.value() + by).clamp(0.0, state.max());
-                                    state.at.aim(to, GLIDE, now);
+                                    state.want = Some(want);
+                                    state.follow(cx.background_executor().now());
                                     cx.notify();
                                 });
                             });
@@ -310,13 +336,6 @@ impl RenderOnce for Scroll {
     }
 }
 
-fn reach(view: Bounds<Pixels>, want: Bounds<Pixels>) -> f32 {
-    let (over, below) = (want.top() - view.top(), want.bottom() - view.bottom());
-    if over < px(0.0) {
-        over.into()
-    } else if below > px(0.0) {
-        below.into()
-    } else {
-        0.0
-    }
+fn reach(at: f32, view: f32, (top, bottom): (f32, f32)) -> f32 {
+    at.max(bottom - view).min(top)
 }

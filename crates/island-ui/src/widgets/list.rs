@@ -31,6 +31,7 @@ pub struct List<T: Clone + 'static> {
     items: Vec<(ElementId, f32, T)>,
     columns: usize,
     front: Option<ElementId>,
+    show: Option<ElementId>,
     build: Build<T>,
 }
 
@@ -75,6 +76,7 @@ impl<T: Clone + 'static> List<T> {
                 .collect(),
             columns: 1,
             front: None,
+            show: None,
             build: Box::new(move |item, window, cx| build(item, window, cx).into_any_element()),
         }
     }
@@ -90,6 +92,12 @@ impl<T: Clone + 'static> List<T> {
     /// 正拖着的条目盖在最上
     pub fn front(mut self, key: Option<impl Into<ElementId>>) -> Self {
         self.front = key.map(Into::into);
+        self
+    }
+
+    /// 让外层滚到这条落定后的位置
+    pub fn show(mut self, key: Option<impl Into<ElementId>>) -> Self {
+        self.show = key.map(Into::into);
         self
     }
 
@@ -200,7 +208,7 @@ impl<T: Clone + 'static> RenderOnce for List<T> {
                 height: Spring::at(0.0, now),
             }
         });
-        let (rows, height) = state.update(cx, |state, cx| {
+        let (rows, show, height) = state.update(cx, |state, cx| {
             state.arrange(&self.items, self.columns, first, now);
             let mut springs = vec![&mut state.height];
             for row in &mut state.rows {
@@ -233,12 +241,18 @@ impl<T: Clone + 'static> RenderOnce for List<T> {
             });
             let mut rows: Vec<_> = rows.collect();
             rows.sort_by_key(|row| row.layer);
-            (rows, state.height.value())
+            let show = state
+                .rows
+                .iter()
+                .find(|row| self.show.as_ref() == Some(&row.key));
+            let show = show.map(|row| (row.y.target(), row.height));
+            (rows, show, state.height.value())
         });
         Rows {
             id: self.id,
             rows,
             columns: self.columns,
+            show,
             height,
             build: self.build,
         }
@@ -261,6 +275,7 @@ struct Rows<T> {
     id: ElementId,
     rows: Vec<Place<T>>,
     columns: usize,
+    show: Option<(f32, f32)>,
     height: f32,
     build: Build<T>,
 }
@@ -327,6 +342,10 @@ impl<T: 'static> Element for Rows<T> {
                 .into_any_element();
             el.prepaint_as_root(at, size(width, tall).map(Into::into), window, cx);
             made.push(el);
+        }
+        if let Some((top, tall)) = self.show {
+            let at = bounds.origin + point(px(0.0), px(top));
+            window.request_autoscroll(Bounds::new(at, size(bounds.size.width, px(tall))));
         }
         made
     }

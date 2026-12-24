@@ -242,6 +242,19 @@ fn a_new_task_scrolls_into_view() {
 }
 
 #[test]
+fn wheel_right_after_adding_is_not_pulled_back() {
+    let mut s = opened(many(40));
+    tap(&mut s, "tasks-new");
+    s.write("新的");
+    s.keys("enter");
+    s.run(96);
+    let view = s.bounds("tasks-todo");
+    s.wheel(view.center(), -900.0);
+    s.settle();
+    assert_eq!(s.find("task-m0").map(|row| row.top()), Some(view.top()));
+}
+
+#[test]
 fn dragging_a_row_turns_the_page_without_ticking() {
     let mut s = opened(three());
     let at = s.center("task-a");

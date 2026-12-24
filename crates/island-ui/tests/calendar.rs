@@ -299,6 +299,37 @@ fn busy_day_scrolls_to_the_end_and_a_new_day_starts_at_the_top() {
     assert_eq!(s.bounds("m27-0").top(), view.top());
 }
 
+fn add_late(s: &mut Stage) -> &'static str {
+    write(s, "夜宵");
+    tap(s, "hour");
+    s.run(32);
+    s.keys("2 3 0 0 enter");
+    s.settle();
+    s.data(|store, _| store.model.tasks.list.last().unwrap().id.clone())
+        .leak()
+}
+
+#[test]
+fn a_new_event_scrolls_into_view() {
+    let mut s = opened(sample::month);
+    let id = add_late(&mut s);
+    let view = s.bounds("calendar-list");
+    let row = s.find(id).expect("没滚到");
+    let off = f32::from(row.bottom() - view.bottom());
+    assert!(off.abs() < 1.0, "{off}");
+    assert!(!s.wants_frame());
+}
+
+#[test]
+fn a_list_that_fits_does_not_scroll_later() {
+    let mut s = opened(sample::few);
+    let id = add_late(&mut s);
+    assert_eq!(s.bounds(id).bottom(), s.bounds("calendar-list").bottom());
+    s.data(sample::month);
+    s.settle();
+    assert_eq!(s.bounds("m22-0").top(), s.bounds("calendar-list").top());
+}
+
 #[test]
 fn add_field_follows_the_last_row() {
     let mut s = opened(sample::few);

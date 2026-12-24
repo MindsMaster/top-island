@@ -1,5 +1,3 @@
-use std::time::{Duration, Instant};
-
 use gpui::prelude::*;
 use gpui::{div, px, App, Context, Entity, Window};
 
@@ -17,15 +15,13 @@ const EASE: Feel = Feel {
     duration: 0.16,
     bounce: 0.0,
 };
-/// 新的一条落定前一直跟着滚
-const SHOW: Duration = Duration::from_millis(400);
 
 pub struct Panel {
     store: Entity<Store>,
     input: Entity<TextInput>,
     done: bool,
     ticked: Vec<(String, bool)>,
-    fresh: Option<(String, Instant)>,
+    fresh: Option<String>,
     field: Spring,
     empty: Spring,
 }
@@ -73,8 +69,7 @@ impl Panel {
             })
         });
         self.input.update(cx, |input, cx| input.set_text("", cx));
-        let now = cx.background_executor().now();
-        self.fresh = added.map(|id| (id, now));
+        self.fresh = added;
     }
 
     pub fn tick(&mut self, id: &str, done: bool, cx: &mut Context<Self>) {
@@ -108,17 +103,13 @@ impl Panel {
     fn items(&self, done: bool, cx: &Context<Self>) -> Vec<Item> {
         let store = self.store.read(cx);
         let (today, lang) = (store.now(cx).wall.date(), store.lang());
-        let now = cx.background_executor().now();
-        let fresh = self.fresh.as_ref();
-        let fresh = fresh.filter(|(_, at)| now.saturating_duration_since(*at) < SHOW);
         let tasks = &store.model.tasks;
         let list = if done { tasks.done() } else { tasks.open() };
         list.into_iter()
             .map(|task| {
                 let ticked = self.ticked.iter().find(|(id, _)| *id == task.id);
                 let on = ticked.map_or(task.done, |(_, on)| *on);
-                let fresh = fresh.is_some_and(|(id, _)| *id == task.id);
-                Item::new(task, on, fresh, today, lang)
+                Item::new(task, on, today, lang)
             })
             .collect()
     }
@@ -160,6 +151,7 @@ impl Render for Panel {
                 ),
             );
         let lists = [self.items(false, cx), self.items(true, cx)];
+        let fresh = self.fresh.take();
         let body = Swap::new("tasks-swap", done, i32::from(done), move |done, _, _| {
             let me = me.clone();
             let name = if *done { "tasks-done" } else { "tasks-todo" };
@@ -174,9 +166,11 @@ impl Render for Panel {
                 .size_full()
                 .child(
                     // 行数变少时离场的那条不被裁
-                    Scroll::new(name)
-                        .h_full()
-                        .child(div().min_h(px(REST)).child(list.columns(2))),
+                    Scroll::new(name).h_full().child(
+                        div()
+                            .min_h(px(REST))
+                            .child(list.columns(2).show(fresh.clone())),
+                    ),
                 )
                 .when(*done && empty > 0.0, |el| {
                     el.child(

@@ -1,5 +1,5 @@
 use gpui::prelude::*;
-use gpui::{canvas, div, px, App, ElementId, Entity, FontWeight, SharedString};
+use gpui::{div, px, App, ElementId, Entity, FontWeight, SharedString};
 use island_state::tasks::{Source, Task};
 use jiff::civil::Date;
 
@@ -17,12 +17,10 @@ pub struct Item {
     done: bool,
     /// 勾先变 稍后才提交
     on: bool,
-    /// 刚添加 须滚到看得见
-    fresh: bool,
 }
 
 impl Item {
-    pub fn new(task: &Task, on: bool, fresh: bool, today: Date, lang: Lang) -> Self {
+    pub fn new(task: &Task, on: bool, today: Date, lang: Lang) -> Self {
         let agent = task.source == Source::Ai && !task.done;
         let when = if task.done {
             String::new()
@@ -40,7 +38,6 @@ impl Item {
             agent,
             done: task.done,
             on,
-            fresh,
         }
     }
 
@@ -101,13 +98,6 @@ impl Item {
                         .on_click(move |_, _, cx| owner.update(cx, |p, cx| p.remove(&gone, cx)));
                     el.mr(px(-8.0)).child(button)
                 })
-            })
-            .when(self.fresh, |el| {
-                let show = canvas(
-                    |bounds, window, _| window.request_autoscroll(bounds),
-                    |_, _, _, _| {},
-                );
-                el.child(show.absolute().inset_0())
             })
             .on_click(move |_, _, cx| tick(cx))
     }

@@ -24,6 +24,7 @@ pub struct Panel {
     left: Date,
     /// 换了天 列表回到顶上
     fresh: bool,
+    added: Option<String>,
     input: Entity<TextInput>,
     time: (u32, u32),
     all_day: bool,
@@ -47,6 +48,7 @@ impl Panel {
             month: Month::new(today),
             left: today,
             fresh: false,
+            added: None,
             input,
             time: NINE,
             all_day: false,
@@ -129,10 +131,11 @@ impl Panel {
         let (hour, minute) = if self.all_day { (0, 0) } else { time };
         let due = self.month.selected.at(hour as i8, minute as i8, 0, 0);
         let all_day = std::mem::take(&mut self.all_day);
-        self.store.update(cx, |store, cx| {
+        self.added = self.store.update(cx, |store, cx| {
             store.act(cx, |model, now, out| {
                 model.tasks.add(&text, Some(due), all_day, &now.wall, out);
-            });
+                model.tasks.list.last().map(|task| task.id.clone())
+            })
         });
         self.input.update(cx, |input, cx| input.set_text("", cx));
         window.focus(&self.input.focus_handle(cx), cx);
@@ -213,12 +216,15 @@ impl Panel {
             .when(std::mem::take(&mut self.fresh), |el| {
                 el.child(top.absolute().top_0().left_0().size(px(1.0)))
             })
-            .child(List::new(
-                "calendar-rows",
-                items,
-                |task| SharedString::from(&task.id),
-                move |task, _, cx| row::draw(&panel, task, cx),
-            ))
+            .child(
+                List::new(
+                    "calendar-rows",
+                    items,
+                    |task| SharedString::from(&task.id),
+                    move |task, _, cx| row::draw(&panel, task, cx),
+                )
+                .show(self.added.take()),
+            )
     }
 
     fn add(&self, look: Look, cx: &mut Context<Self>) -> Div {
