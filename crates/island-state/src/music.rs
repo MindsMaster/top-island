@@ -134,6 +134,13 @@ impl Music {
             self.cover_at = None;
         }
 
+        if changed {
+            self.scrub = None;
+            self.sought_at = 0;
+            self.lyrics.clear();
+            self.lyrics_id.clear();
+        }
+
         // 防服务端旧位置拽回锚点
         let rate = if self.playing { speed(state.rate) } else { 0.0 };
         if self.scrub.is_none() && !(0..SEEK_HOLD_MS).contains(&(now - self.sought_at)) {
@@ -149,10 +156,6 @@ impl Music {
             self.anchor.rate = rate;
         }
 
-        if changed {
-            self.lyrics.clear();
-            self.lyrics_id.clear();
-        }
         if let Some(id) = state.lyrics_id.as_ref().filter(|id| **id != self.lyrics_id) {
             self.lyrics_id.clone_from(id);
             out.push(Command::Lyrics(id.clone()));
@@ -656,6 +659,17 @@ mod tests {
         );
         m.tick(NOW + 4_000, &mut out);
         assert_eq!(m.position(NOW + 4_000), 42_500);
+    }
+
+    #[test]
+    fn next_track_after_a_seek_starts_at_its_own_place() {
+        let mut m = started();
+        let mut out = Vec::new();
+        m.seek(40_000, NOW + 1_000, &mut out);
+        m.scrub(50_000);
+        m.take(state("乙", 0, NOW + 2_000, true), NOW + 2_000, &mut out);
+        assert!(!m.scrubbing());
+        assert_eq!(m.position(NOW + 2_500), 500);
     }
 
     #[test]
