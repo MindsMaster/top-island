@@ -255,6 +255,47 @@ fn a_report_halfway_through_continues_from_there() {
 }
 
 #[test]
+fn bar_stays_full_between_finished_sessions() {
+    let done = |id: u64, stages: &str| AgentSession {
+        phase: Phase::Idle,
+        ..session(id, "top-island", stages, 1)
+    };
+    let list = [(21, "测试"), (22, "修复 测试 打包"), (23, STAGES)];
+    let list = list.map(|(id, stages)| done(id, stages)).to_vec();
+    let mut s = open(Stage::new(DARK, 4.0).unwrap(), list);
+    for id in [22, 21, 23, 22, 23, 21] {
+        s.data(|store, cx| {
+            store.act(cx, |model, _, _| model.agents.selected = Some(id));
+        });
+        for frame in 0..50 {
+            s.run(16);
+            let full = s.find("bar-0").is_none() || filled(&mut s) > 0.998;
+            assert!(full, "切到 {id} 第 {frame} 帧");
+        }
+    }
+}
+
+#[test]
+fn growing_bar_fills_its_last_segment_evenly() {
+    let at = |id: u64, stages: &str, step: usize| AgentSession {
+        count: count(4, 8, "小步"),
+        ..session(id, "top-island", stages, step)
+    };
+    let mut s = fine(vec![at(21, "测试", 1), at(22, "修复 测试 打包", 3)]);
+    s.data(|store, cx| {
+        store.act(cx, |model, _, _| model.agents.selected = Some(22));
+    });
+    let mut last = filled(&mut s);
+    for _ in 0..60 {
+        s.run(16);
+        let now = filled(&mut s);
+        assert!(now + 0.004 >= last && now - last < 0.1, "{last} {now}");
+        last = now;
+    }
+    assert!((last - 5.0 / 6.0).abs() < 0.005, "{last}");
+}
+
+#[test]
 fn same_report_again_moves_nothing() {
     let mut s = opened(vec![work()]);
     let before = s.shot().unwrap();

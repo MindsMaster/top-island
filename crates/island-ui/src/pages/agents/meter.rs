@@ -199,7 +199,8 @@ impl Meter {
             .flex_none()
             .w(px(width))
             .h(px(tall));
-        if done >= 1.0 && state.progress.settled() {
+        let full = state.progress.value() >= state.segments.value();
+        if done >= 1.0 && (full || state.progress.settled()) {
             return base.rounded(px(round)).bg(green);
         }
 
@@ -251,7 +252,7 @@ impl Meter {
             let ink = mix(mix(work, wait, halt * lit), green, done);
             let under = mix(c.surface_3, mix(c.surface, ink, 0.32), lit);
             let under = mix(under, ink, whole * lit);
-            let fill = (part(&state.progress) - i as f32).clamp(0.0, 1.0) * wide;
+            let fill = ((part(&state.progress) - i as f32) / grown).clamp(0.0, 1.0) * wide;
             let light = flow.filter(|_| i == self.step);
             let name = self.name.clone();
             div()
