@@ -234,7 +234,7 @@ impl Render for Capsule {
                     })),
             )
             .when(close > 0.0, |el| {
-                let button = IconButton::new("close", "close", s::settings_close(look.lang))
+                let button = IconButton::new("close", "small/close", s::settings_close(look.lang))
                     .size(32.0, 18.0);
                 let store = self.store.clone();
                 el.child(

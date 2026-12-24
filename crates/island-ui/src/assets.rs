@@ -91,6 +91,13 @@ files!(weather "weather":
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        if let Some(name) = path.strip_prefix("small/") {
+            let thick = |file| {
+                let file = String::from_utf8_lossy(file);
+                file.replace(r#"stroke-width="1.5""#, r#"stroke-width="1.75""#)
+            };
+            return Ok(icons(name).map(|file| Cow::Owned(thick(file).into_bytes())));
+        }
         let file = match path.strip_prefix("weather/") {
             Some(name) => weather(name),
             None => icons(path),

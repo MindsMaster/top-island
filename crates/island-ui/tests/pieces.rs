@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{div, point, px, ScrollDelta, ScrollEvent, ScrollSource, TouchPhase};
 use island_ui::widgets::rig::Rig;
-use island_ui::widgets::{Fold, List, Roll, Scroll, Swap};
+use island_ui::widgets::{Fold, Glyph, List, Roll, Scroll, Swap};
 use island_ui::{set_reduced, Lang, Look};
 
 const LOOK: Look = Look {
@@ -96,6 +96,26 @@ fn swap_only_fades_when_motion_is_reduced() {
         assert!(!r.wants_frame());
     }
     set_reduced(false);
+}
+
+#[test]
+fn small_icons_have_thicker_strokes() {
+    let ink = |side: f32| {
+        let mut r = Rig::new(
+            LOOK,
+            4.0,
+            (24.0, 24.0),
+            |_, _| (),
+            move |_, _, _| div().child(Glyph::new("icon", "close", side, gpui::white())),
+        )
+        .unwrap();
+        let shot = r.shot().unwrap();
+        let sum: u32 = shot.pixels().map(|p| u32::from(p.0[0])).sum();
+        sum as f32 / 255.0 / 16.0 / side
+    };
+    // 线长与尺寸成正比 剩下的就是线宽
+    let (small, full) = (ink(16.0) / 16.0, ink(20.0) / 20.0);
+    assert!((1.12..1.2).contains(&(small / full)), "{}", small / full);
 }
 
 struct Dice(u64);

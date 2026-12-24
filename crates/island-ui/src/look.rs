@@ -160,8 +160,14 @@ pub fn ui_font() -> Font {
 }
 
 pub fn icon(name: impl Into<SharedString>, size: f32, color: Hsla) -> Svg {
+    let name = name.into();
+    let path = if size < 18.0 {
+        format!("small/{name}").into()
+    } else {
+        name
+    };
     svg()
-        .path(name.into())
+        .path(path)
         .size(px(size))
         .flex_none()
         .text_color(color)
