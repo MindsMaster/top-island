@@ -360,56 +360,45 @@ Function un.onInit
   ${IfNot} ${Errors}
     StrCpy $PassiveMode 1
   ${EndIf}
-
-  ${GetOptions} $CMDLINE "/UPDATE" $UpdateMode
-  ${IfNot} ${Errors}
-    StrCpy $UpdateMode 1
-  ${EndIf}
 FunctionEnd
 
 Section Uninstall
   !insertmacro CloseApp "un."
 
-  ${If} $UpdateMode <> 1
-    ; 见 island-services 的 uninstall
-    ExecWait '"$INSTDIR\${MAINBINARY}" --uninstall'
-  ${EndIf}
+  ; 见 island-services 的 uninstall
+  ExecWait '"$INSTDIR\${MAINBINARY}" --uninstall'
 
   Delete "$INSTDIR\${MAINBINARY}"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
 
-  ${If} $UpdateMode <> 1
-    !insertmacro DeleteAppUserModelId
+  !insertmacro DeleteAppUserModelId
 
-    !insertmacro IsShortcutTarget "$SMPROGRAMS\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARY}"
-    Pop $0
-    ${If} $0 = 1
-      !insertmacro UnpinShortcut "$SMPROGRAMS\${PRODUCTNAME}.lnk"
-      Delete "$SMPROGRAMS\${PRODUCTNAME}.lnk"
-    ${EndIf}
-
-    !insertmacro IsShortcutTarget "$DESKTOP\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARY}"
-    Pop $0
-    ${If} $0 = 1
-      !insertmacro UnpinShortcut "$DESKTOP\${PRODUCTNAME}.lnk"
-      Delete "$DESKTOP\${PRODUCTNAME}.lnk"
-    ${EndIf}
-
-    ; 自启值名见 autolaunch.rs
-    DeleteRegValue HKCU "${RUN_KEY}" "${BUNDLEID}"
-    DeleteRegValue HKCU "${STARTUP_APPROVED_KEY}" "${BUNDLEID}"
-    ; 0.0.2 前自启值名是产品名
-    DeleteRegValue HKCU "${RUN_KEY}" "${PRODUCTNAME}"
-    DeleteRegValue HKCU "${STARTUP_APPROVED_KEY}" "${PRODUCTNAME}"
+  !insertmacro IsShortcutTarget "$SMPROGRAMS\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARY}"
+  Pop $0
+  ${If} $0 = 1
+    !insertmacro UnpinShortcut "$SMPROGRAMS\${PRODUCTNAME}.lnk"
+    Delete "$SMPROGRAMS\${PRODUCTNAME}.lnk"
   ${EndIf}
+
+  !insertmacro IsShortcutTarget "$DESKTOP\${PRODUCTNAME}.lnk" "$INSTDIR\${MAINBINARY}"
+  Pop $0
+  ${If} $0 = 1
+    !insertmacro UnpinShortcut "$DESKTOP\${PRODUCTNAME}.lnk"
+    Delete "$DESKTOP\${PRODUCTNAME}.lnk"
+  ${EndIf}
+
+  ; 自启值名见 autolaunch.rs
+  DeleteRegValue HKCU "${RUN_KEY}" "${BUNDLEID}"
+  DeleteRegValue HKCU "${STARTUP_APPROVED_KEY}" "${BUNDLEID}"
+  ; 0.0.2 前自启值名是产品名
+  DeleteRegValue HKCU "${RUN_KEY}" "${PRODUCTNAME}"
+  DeleteRegValue HKCU "${STARTUP_APPROVED_KEY}" "${PRODUCTNAME}"
 
   DeleteRegKey HKCU "${UNINSTKEY}"
 
-  ; 自更新拉起的卸载不提示不动数据
   ${IfNot} ${Silent}
   ${AndIf} $PassiveMode <> 1
-  ${AndIf} $UpdateMode <> 1
     MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "$(deleteData)" IDNO skipData
       DeleteRegKey HKCU "${MANUPRODUCTKEY}"
       DeleteRegKey /ifempty HKCU "${MANUKEY}"
@@ -418,8 +407,5 @@ Section Uninstall
     skipData:
   ${EndIf}
 
-  ${If} $PassiveMode = 1
-  ${OrIf} $UpdateMode = 1
-    SetAutoClose true
-  ${EndIf}
+  ${IfThen} $PassiveMode = 1 ${|} SetAutoClose true ${|}
 SectionEnd
