@@ -376,6 +376,11 @@ fn push_message(
     });
 }
 
+/// 表名可对应到联系人 错误里带整句 SQL
+fn without_table(e: &rusqlite::Error, table: &str) -> String {
+    e.to_string().replace(table, "Msg")
+}
+
 /// 首批严格 create_time>水位 轮内同秒靠 local_id 接力
 fn read_table_messages(
     conn: &Connection,
@@ -406,7 +411,7 @@ fn read_table_messages(
         let mut stmt = match conn.prepare(sql) {
             Ok(s) => s,
             Err(e) => {
-                eprintln!("[wechat] 准备消息查询失败({table}): {e}");
+                eprintln!("[wechat] 准备消息查询失败: {}", without_table(&e, table));
                 return;
             }
         };
@@ -422,7 +427,7 @@ fn read_table_messages(
         let rows = match rows {
             Ok(r) => r,
             Err(e) => {
-                eprintln!("[wechat] 读消息失败({table}): {e}");
+                eprintln!("[wechat] 读消息失败: {}", without_table(&e, table));
                 return;
             }
         };
@@ -431,7 +436,7 @@ fn read_table_messages(
             let (local_id, local_type, real_sender_id, create_time, content) = match row {
                 Ok(v) => v,
                 Err(e) => {
-                    eprintln!("[wechat] 读消息行失败({table}): {e}");
+                    eprintln!("[wechat] 读消息行失败: {}", without_table(&e, table));
                     break;
                 }
             };
@@ -776,5 +781,14 @@ mod tests {
             load_name2id(&conn).get(&1).map(|s| s.as_str()),
             Some("wxid_x")
         );
+    }
+
+    #[test]
+    fn logged_errors_do_not_name_the_table() {
+        let conn = memory_conn();
+        let e = conn.prepare("SELECT x FROM \"Msg_ab12\"").unwrap_err();
+        let text = without_table(&e, "Msg_ab12");
+        assert!(!text.contains("ab12"), "{text}");
+        assert!(text.contains("no such table"), "{text}");
     }
 }
