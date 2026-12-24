@@ -272,6 +272,9 @@ impl Render for Island {
             .line_height(gpui::relative(1.43))
             .on_key_down(cx.listener(Self::key))
             .on_mouse_move(cx.listener(Self::pointer))
+            .capture_any_mouse_down(cx.listener(Self::hold))
+            .capture_any_mouse_up(cx.listener(Self::lift))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::lift))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::release))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::release))
             .when(self.edge_shown.value() > 0.0, |el| {

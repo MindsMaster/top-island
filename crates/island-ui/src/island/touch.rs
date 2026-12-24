@@ -1,6 +1,16 @@
 use super::*;
 
 impl Island {
+    pub(super) fn hold(&mut self, event: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.pressed |= event.button == MouseButton::Left;
+        self.report(cx);
+    }
+
+    pub(super) fn lift(&mut self, event: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.pressed &= event.button != MouseButton::Left;
+        self.report(cx);
+    }
+
     pub(super) fn press(&mut self, event: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         self.drag = Some(Drag {
             start: event.position,
@@ -16,8 +26,11 @@ impl Island {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.drag.is_some() && event.pressed_button != Some(MouseButton::Left) {
+        let held = self.pressed || self.drag.is_some();
+        if held && event.pressed_button != Some(MouseButton::Left) {
+            self.pressed = false;
             self.drop_drag(cx);
+            self.report(cx);
         }
         let floor = if self.tucked { DRAG_DOWN } else { 0.0 };
         if let Some(drag) = &mut self.drag {

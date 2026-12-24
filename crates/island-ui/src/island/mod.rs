@@ -152,6 +152,8 @@ pub struct Island {
     turned: Option<Instant>,
     settle: Option<Job<()>>,
     drag: Option<Drag>,
+    /// 左键按着 含控件自己接走的
+    pressed: bool,
     /// 开发者模式才记
     frames: VecDeque<Instant>,
     hot: Option<Hot>,
@@ -223,6 +225,7 @@ impl Island {
             turned: None,
             settle: None,
             drag: None,
+            pressed: false,
             frames: VecDeque::new(),
             hot: None,
             timer: None,
@@ -597,7 +600,8 @@ impl Island {
                 open,
             };
         }
-        let whole = self.drag.is_some() || model.alarms.ringing.is_some();
+        let held = self.pressed || self.drag.is_some();
+        let whole = held || model.alarms.ringing.is_some();
         let low = TOP + DROP + PAGE.1;
         let (parts, hover) = if open {
             let dock = centered(DOCK.0, TOP, TOP + DOCK.1);

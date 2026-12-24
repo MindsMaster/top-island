@@ -361,6 +361,33 @@ fn sideways_drag_turns_the_page() {
 }
 
 #[test]
+fn holding_a_control_keeps_the_whole_window_clickable() {
+    let far = point(px(20.0), px(280.0));
+    for (page, name) in [
+        (Page::Music, "progress"),
+        (Page::Alarm, "ruler"),
+        (Page::Tasks, "tasks-new"),
+    ] {
+        let mut s = Stage::full(DARK, 1.0).unwrap();
+        s.data(|store, cx| store.act(cx, |model, _, _| model.alarms.cancel()));
+        s.open(page);
+        let rest = s.hot();
+        let at = s.center(name);
+        s.hold(at);
+        assert!(s.hot().interactive.is_none(), "{name}");
+        s.drag_to(far);
+        assert!(s.hot().interactive.is_none(), "{name}");
+        s.release(far);
+        assert_eq!(s.hot(), rest, "{name}");
+
+        s.hold(at);
+        s.point_to(far);
+        s.point_to(far);
+        assert_eq!(s.hot(), rest, "{name} 没收到松手");
+    }
+}
+
+#[test]
 fn alert_waits_until_the_panel_closes() {
     let mut s = opened();
     let ready = Event::Update(Update::Ready("0.1.0".into()));
