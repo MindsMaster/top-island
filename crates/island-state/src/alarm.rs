@@ -71,16 +71,24 @@ impl Alarm {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ringing {
-    Alarm { label: String, time: String },
+    Alarm {
+        id: String,
+        label: String,
+        time: String,
+    },
     Countdown,
 }
 
 impl Ringing {
     pub fn text(&self, lang: Lang) -> String {
         match (self, lang) {
-            (Self::Alarm { label, time }, Lang::Zh) if label.is_empty() => format!("闹钟 {time}"),
-            (Self::Alarm { label, time }, Lang::En) if label.is_empty() => format!("Alarm {time}"),
-            (Self::Alarm { label, time }, _) => format!("{label} · {time}"),
+            (Self::Alarm { label, time, .. }, Lang::Zh) if label.is_empty() => {
+                format!("闹钟 {time}")
+            }
+            (Self::Alarm { label, time, .. }, Lang::En) if label.is_empty() => {
+                format!("Alarm {time}")
+            }
+            (Self::Alarm { label, time, .. }, _) => format!("{label} · {time}"),
             (Self::Countdown, Lang::Zh) => "倒计时已结束".into(),
             (Self::Countdown, Lang::En) => "Timer done".into(),
         }
@@ -133,7 +141,11 @@ impl Alarms {
         }
     }
 
-    fn save(&self, out: &mut Vec<Command>) {
+    fn save(&mut self, out: &mut Vec<Command>) {
+        self.snoozed.retain(|(_, ringing)| match ringing {
+            Ringing::Alarm { id, .. } => self.list.iter().any(|a| a.id == *id && a.enabled),
+            Ringing::Countdown => true,
+        });
         let sound = self
             .sound
             .as_ref()
@@ -337,6 +349,7 @@ impl Alarms {
                 let minute = now.date().at(now.hour(), now.minute(), 0, 0);
                 self.fired.insert(a.id.clone(), minute);
                 ringing = Some(Ringing::Alarm {
+                    id: a.id.clone(),
                     label: a.label().into(),
                     time: a.time.clone(),
                 });
@@ -687,5 +700,27 @@ mod tests {
         a.tick(&back, &mut vec![]);
         a.tick(&after(10), &mut vec![]);
         assert_eq!(a.ringing, Some(Ringing::Countdown));
+    }
+
+    #[test]
+    fn a_snoozed_alarm_turned_off_or_deleted_stays_quiet() {
+        for delete in [false, true] {
+            let mut a = alarms(&[("a", "07:30", &[]), ("b", "07:35", &[])]);
+            for time in ["07:30", "07:35"] {
+                let now = at(&format!("2026-12-23T{time}"));
+                a.tick(&now, &mut vec![]);
+                a.snooze(&now, &mut vec![]);
+            }
+            if delete {
+                a.remove("a", &mut vec![]);
+            } else {
+                a.toggle("a", &mut vec![]);
+                a.toggle("a", &mut vec![]);
+            }
+            a.tick(&at("2026-12-23T07:40"), &mut vec![]);
+            assert!(a.ringing.is_none());
+            a.tick(&at("2026-12-23T07:45"), &mut vec![]);
+            assert_eq!(label(&a).as_deref(), Some("闹钟 07:35"));
+        }
     }
 }
