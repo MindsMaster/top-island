@@ -47,6 +47,9 @@ impl Integration for Kugou {
     }
 
     fn set_wanted(&self, want: bool) {
+        if let Some(bridge) = self.bridge.get() {
+            bridge.set_wanted(want);
+        }
         DEPLOYER.set_wanted(want);
     }
 

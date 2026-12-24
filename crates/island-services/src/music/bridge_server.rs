@@ -4,11 +4,17 @@ use std::collections::VecDeque;
 use std::io::ErrorKind;
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use tungstenite::handshake::server::{Callback, ErrorResponse, Request, Response};
 use tungstenite::Message;
+
+const RETRY_EVERY: Duration = if cfg!(test) {
+    Duration::from_millis(400)
+} else {
+    Duration::from_secs(30)
+};
 
 #[derive(Debug, Clone, Copy)]
 pub struct Endpoint {
@@ -22,6 +28,25 @@ pub struct Endpoint {
 struct Shared {
     connected: AtomicBool,
     outbox: Mutex<VecDeque<String>>,
+    wanted: Mutex<bool>,
+    switched: Condvar,
+}
+
+impl Shared {
+    /// 开关关着时一直等 打开即返回
+    fn wait_retry(&self) {
+        let wanted = self.wanted.lock().unwrap_or_else(|e| e.into_inner());
+        let (wanted, wait) = self
+            .switched
+            .wait_timeout_while(wanted, RETRY_EVERY, |on| *on)
+            .unwrap_or_else(|e| e.into_inner());
+        if !wait.timed_out() {
+            let _on = self
+                .switched
+                .wait_while(wanted, |on| !*on)
+                .unwrap_or_else(|e| e.into_inner());
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -47,6 +72,12 @@ impl BridgeServer {
             eprintln!("[{name}] WS 服务端线程启动失败: {e}");
         }
         Self { shared }
+    }
+
+    /// 只管端口被占时是否重试
+    pub fn set_wanted(&self, on: bool) {
+        *self.shared.wanted.lock().unwrap_or_else(|e| e.into_inner()) = on;
+        self.shared.switched.notify_all();
     }
 
     pub fn is_connected(&self) -> bool {
@@ -94,12 +125,17 @@ fn serve(
     on_change: fn(),
 ) {
     let name = endpoint.name;
-    let listener = match TcpListener::bind((Ipv4Addr::LOCALHOST, endpoint.port)) {
-        Ok(l) => l,
-        Err(e) => {
-            eprintln!("[{name}] 绑定 127.0.0.1:{} 失败: {e}", endpoint.port);
-            return;
+    let mut reported = false;
+    let listener = loop {
+        match TcpListener::bind((Ipv4Addr::LOCALHOST, endpoint.port)) {
+            Ok(l) => break l,
+            Err(e) if !reported => {
+                eprintln!("[{name}] 绑定 127.0.0.1:{} 失败: {e}", endpoint.port);
+                reported = true;
+            }
+            Err(_) => {}
         }
+        shared.wait_retry();
     };
     for stream in listener.incoming() {
         match stream {
@@ -225,6 +261,51 @@ mod tests {
         assert!(authed);
         let v = authenticate(r#"{"type":"state","positionMs":5}"#, &mut authed, TOKEN).unwrap();
         assert_eq!(v["positionMs"], 5);
+    }
+
+    fn start(port: u16) -> BridgeServer {
+        let endpoint = Endpoint {
+            name: "test-bridge",
+            port,
+            token: TOKEN,
+        };
+        BridgeServer::start(endpoint, |_| false, || {}, || {})
+    }
+
+    fn occupied() -> (TcpListener, u16) {
+        let taken = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = taken.local_addr().unwrap().port();
+        (taken, port)
+    }
+
+    fn listening(port: u16) -> bool {
+        TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_err()
+    }
+
+    #[test]
+    fn taken_port_is_retried() {
+        let (taken, port) = occupied();
+        let server = start(port);
+        server.set_wanted(true);
+        std::thread::sleep(RETRY_EVERY / 2);
+        drop(taken);
+        std::thread::sleep(RETRY_EVERY * 3);
+        assert!(listening(port));
+    }
+
+    #[test]
+    fn retry_stops_while_unwanted() {
+        let (taken, port) = occupied();
+        let server = start(port);
+        server.set_wanted(true);
+        std::thread::sleep(RETRY_EVERY / 2);
+        server.set_wanted(false);
+        drop(taken);
+        std::thread::sleep(RETRY_EVERY * 3);
+        assert!(!listening(port));
+        server.set_wanted(true);
+        std::thread::sleep(RETRY_EVERY / 2);
+        assert!(listening(port));
     }
 
     #[test]

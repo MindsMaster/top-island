@@ -74,6 +74,10 @@ impl KugouBridgeProvider {
         self.shared.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    pub fn set_wanted(&self, on: bool) {
+        self.server.set_wanted(on);
+    }
+
     pub fn is_connected(&self) -> bool {
         self.server.is_connected()
     }
