@@ -468,6 +468,19 @@ fn undo_takes_the_edit_back() {
 }
 
 #[test]
+fn double_click_on_undo_does_not_expand() {
+    let mut s = capsule(vec![work()]);
+    edit(&mut s);
+    s.settle();
+    let at = s.center("undo");
+    s.click(at);
+    s.run(128);
+    s.click_again(at, 2);
+    s.settle();
+    assert_ne!(s.island(|i| i.mode()), Mode::Large);
+}
+
+#[test]
 fn undo_waits_a_moment_after_appearing() {
     for (wait, taken) in [(48, false), (220, true)] {
         for before in [vec![], vec![work()]] {

@@ -92,7 +92,7 @@ impl Island {
         let by = event.position - drag.start;
         let (dx, dy) = (f32::from(by.x), f32::from(by.y));
         if !drag.moved && dx.hypot(dy) <= DRAG_SLOP {
-            if self.mode != Mode::Large {
+            if self.mode != Mode::Large && event.click_count < 2 {
                 self.click(window, cx);
             }
         } else if self.mode == Mode::Large {
