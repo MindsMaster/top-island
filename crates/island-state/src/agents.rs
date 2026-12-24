@@ -10,6 +10,8 @@ use crate::{Command, Lang};
 
 const FLASH: i64 = 5_000;
 const DONE: i64 = 6_000;
+/// 初见时本轮已开始更久 起点不明
+const FRESH: i64 = 5_000;
 const LINKED: i64 = 6_000;
 const EDIT: i64 = 6_000;
 const UNDONE: i64 = 1_200;
@@ -81,7 +83,7 @@ impl Agents {
             let moved =
                 old.is_none_or(|o| (o.step, &o.stages, o.phase) != (s.step, &s.stages, s.phase));
             let ended = old.is_none_or(|o| o.phase != Phase::Idle || o.turn_at != s.turn_at);
-            if s.phase == Phase::Idle && ended {
+            if s.phase == Phase::Idle && ended && now - s.active_at < DONE {
                 self.flash = Some((s.id, now + DONE));
             } else if moved && s.phase == Phase::Working && !s.muted {
                 self.flash = Some((s.id, now + FLASH));
@@ -116,9 +118,10 @@ impl Agents {
         let same = |o: &&AgentSession| (o.id, o.turn_at) == (s.id, s.turn_at);
         let old = self.sessions.iter().find(same);
         let begun = s.count.as_ref().is_some_and(|c| c.done > 0);
+        let joined = old.is_none() && self.seen - s.turn_at > FRESH;
         match old.filter(|o| !o.stages.is_empty()) {
             Some(old) if same_step(s, old) => self.paces.get(&s.id).copied().flatten(),
-            None if s.late || s.step > 1 || begun => None,
+            None if joined || s.step > 1 || begun => None,
             _ => Some(0),
         }
     }
@@ -517,6 +520,7 @@ mod tests {
         let mut s = session(1, Phase::Idle, 1, 0);
         for turn in [0, 60_000] {
             s.turn_at = turn;
+            s.active_at = turn;
             a.set_sessions(vec![s.clone()], turn);
             assert_eq!(
                 (shown(&a, turn), a.next(turn)),
@@ -926,11 +930,9 @@ mod tests {
 
     #[test]
     fn unknown_starts_show_no_time_until_the_next_step() {
-        for (step, count, late) in [(2, None, false), (1, Some((1, 4)), false), (1, None, true)] {
+        for (step, count) in [(2, None), (1, Some((1, 4)))] {
             let mut r = Run::new();
-            r.s.late = late;
             r.report("abcd", step, count);
-            r.s.late = false;
             r.wait(4);
             assert_eq!(r.spent(), None);
             r.report("abcd", step, Some((2, 4)));
@@ -940,6 +942,26 @@ mod tests {
             r.wait(4);
             assert_eq!(r.spent(), Some(4));
         }
+    }
+
+    #[test]
+    fn a_session_restored_after_a_restart_is_not_news() {
+        let mut done = session(1, Phase::Idle, 2, T0);
+        done.turn_at = T0;
+        let mut a = Agents::default();
+        a.set_sessions(vec![done], T0 + 20_000);
+        assert_eq!(shown(&a, T0 + 20_000), None);
+        assert_eq!(a.next(T0 + 20_000), None);
+
+        let mut r = Run::new();
+        r.agents = Agents::default();
+        r.now += 40 * 60_000;
+        r.report("abc", 1, None);
+        r.wait(4);
+        assert_eq!(r.spent(), None);
+        r.report("abc", 2, None);
+        r.wait(4);
+        assert_eq!(r.spent(), Some(4));
     }
 
     #[test]

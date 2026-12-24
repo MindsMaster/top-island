@@ -71,19 +71,22 @@ pub fn show(store: &mut Store, list: Vec<AgentSession>, minutes: i64, cx: &mut C
             ..s
         })
         .collect();
-    let first = |s: &AgentSession| AgentSession {
-        phase: Phase::Working,
-        stages: vec!["读取代码".into(), "开始".into()],
-        step: 1,
-        count: None,
-        ..s.clone()
+    let first = |stages: &[&str]| {
+        let first = |s: &AgentSession| AgentSession {
+            phase: Phase::Working,
+            stages: stages.iter().map(|s| s.to_string()).collect(),
+            step: 1,
+            count: None,
+            ..s.clone()
+        };
+        list.iter().map(first).collect::<Vec<_>>()
     };
+    let (turn, begun) = (first(&[]), first(&["读取代码", "开始"]));
     store.act(cx, |model, _, _| {
         let begin = now - minutes * 60_000;
         model.agents.set_sessions(Vec::new(), begin);
-        model
-            .agents
-            .set_sessions(list.iter().map(first).collect(), begin);
+        model.agents.set_sessions(turn, begin);
+        model.agents.set_sessions(begun, begin);
         model.agents.set_sessions(list.clone(), begin);
         for minute in 1..=minutes {
             model.agents.tick(begin + minute * 60_000);

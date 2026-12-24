@@ -501,7 +501,10 @@ mod tests {
         for event in ["PostToolBatch", "PreToolUse", "PostToolBatch"] {
             assert!(s.on_hook(&hook(event), t).frame.is_none(), "{event}");
         }
-        assert_eq!(frame(s.on_hook(&hook("PermissionRequest"), t))["t"], "waiting");
+        assert_eq!(
+            frame(s.on_hook(&hook("PermissionRequest"), t))["t"],
+            "waiting"
+        );
         assert_eq!(frame(s.on_hook(&hook("PostToolBatch"), t))["t"], "thinking");
         for background in ["[]", r#"[{"type":"subagent"}]"#] {
             s.on_report(&last, None, t);

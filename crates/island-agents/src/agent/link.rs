@@ -5,6 +5,8 @@ use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use island_agents::hub::{Client, Hub};
+use island_agents::server::now_ms;
 use island_agents::{PORT, TOKEN};
 use island_core::AgentsConfig;
 use serde_json::{json, Value};
@@ -21,6 +23,7 @@ const CALL_WAIT: Duration = Duration::from_secs(5);
 enum Msg {
     Client { id: String, source: String },
     Frame(Value),
+    Echo(Value),
     Lost(u64),
 }
 
@@ -53,11 +56,12 @@ impl Link {
                 "source": "",
                 "cwd": cwd(),
                 "host": procs::host(),
+                "key": format!("{}-{}", std::process::id(), now_ms()),
             });
             let mut conn: Option<TcpStream> = None;
             let mut round = 0;
             let mut tried = Instant::now();
-            let mut last_report: Option<Value> = None;
+            let mut mine = Hub::default();
             loop {
                 let msg = match rx.recv_timeout(RETRY) {
                     Ok(msg) => Some(msg),
@@ -68,6 +72,12 @@ impl Link {
                 let frame = match msg {
                     Some(Msg::Client { id, source }) => {
                         first = hello["source"] == "";
+                        let client = Client {
+                            source: source.clone(),
+                            cwd: cwd(),
+                            ..Default::default()
+                        };
+                        mine.join(0, client);
                         hello["id"] = id.into();
                         hello["source"] = source.into();
                         None
@@ -76,6 +86,10 @@ impl Link {
                         if n == round {
                             conn = None;
                         }
+                        None
+                    }
+                    Some(Msg::Echo(e)) => {
+                        mine.frame(0, &e["frame"], e["at"].as_i64().unwrap_or_default());
                         None
                     }
                     Some(Msg::Frame(f)) => Some(f),
@@ -92,20 +106,18 @@ impl Link {
                         }
                         None => shared.settle_access(),
                     }
-                    // 岛后启动时补报
-                    if let (Some(c), Some(r)) = (&mut conn, &last_report) {
-                        let mut r = r.clone();
-                        r["late"] = true.into();
-                        let _ = writeln!(c, "{r}");
+                    // 断线时中断的 岛上还留着
+                    let gone = || (round > 1).then(|| json!({ "t": "abort" }));
+                    let state = mine.snapshot(0).or_else(gone);
+                    if let (Some(c), Some(state)) = (&mut conn, state) {
+                        let _ = writeln!(c, "{state}");
                     }
                 }
-                let Some(frame) = frame else { continue };
-                match frame["t"].as_str() {
-                    Some("report") => {
-                        last_report = (frame["finished"] != true).then(|| frame.clone())
-                    }
-                    Some("stop" | "abort") => last_report = None,
-                    _ => {}
+                let Some(mut frame) = frame else { continue };
+                if frame["t"] != "call" {
+                    let now = now_ms();
+                    frame["at"] = now.into();
+                    mine.frame(0, &frame, now);
                 }
                 let sent = conn
                     .as_mut()
@@ -179,6 +191,9 @@ fn listen(conn: TcpStream, round: u64, tx: Sender<Msg>, shared: Arc<Shared>, on_
                     if let Some(tx) = lock(&shared.calls).remove(&id) {
                         let _ = tx.send(frame);
                     }
+                }
+                Some("echo") => {
+                    let _ = tx.send(Msg::Echo(frame));
                 }
                 _ => {}
             }

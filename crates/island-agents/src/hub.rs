@@ -1,11 +1,11 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
 
 const MAX_DENIED: usize = 20;
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Phase {
     #[default]
     Idle,
@@ -13,7 +13,8 @@ pub enum Phase {
     Waiting,
 }
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AgentSession {
     pub id: u64,
     pub source: String,
@@ -26,8 +27,6 @@ pub struct AgentSession {
     pub ask: String,
     /// 提醒已关 实际仍在等
     pub muted: bool,
-    /// 重连后补报 当前步起点不明
-    pub late: bool,
     pub stages: Vec<String>,
     pub step: usize,
     pub count: Option<Count>,
@@ -38,7 +37,7 @@ pub struct AgentSession {
     pub turn_at: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Count {
     pub done: u32,
     pub total: u32,
@@ -73,7 +72,6 @@ impl AgentSession {
                 self.stages = serde_json::from_value(frame["stages"].clone()).unwrap_or_default();
                 self.step = frame["step"].as_u64().unwrap_or(1) as usize;
                 self.count = serde_json::from_value(frame.clone()).ok();
-                self.late = frame["late"] == true;
                 self.updated_at = now;
                 // 同批的工具可能还在跑
                 if frame["finished"] == true {
@@ -160,6 +158,10 @@ pub struct Client {
     pub host: Option<u32>,
     /// 只有命令 hook 会带 由近到远
     pub hosts: Vec<u32>,
+    /// 重连后不变 旧版不带
+    pub key: String,
+    #[serde(skip)]
+    pub conn: u64,
 }
 
 #[derive(Debug, Default)]
@@ -195,7 +197,8 @@ impl Hub {
         self.clients.values().any(|c| c.id == tool)
     }
 
-    pub fn join(&mut self, conn: u64, client: Client) {
+    /// 返回会话号 重连的沿用原来的
+    pub fn join(&mut self, conn: u64, client: Client) -> u64 {
         if !client.id.is_empty() {
             self.known.retain(|t| t.id != client.id);
             self.known.push(AgentTool {
@@ -204,7 +207,15 @@ impl Hub {
                 online: true,
             });
         }
-        self.clients.insert(conn, client);
+        let same = |c: &Client| !c.key.is_empty() && c.key == client.key;
+        let known = self.clients.iter().find(|(_, c)| same(c));
+        let id = known.map_or(conn, |(id, _)| *id);
+        self.clients.insert(id, Client { conn, ..client });
+        id
+    }
+
+    pub fn holds(&self, id: u64, conn: u64) -> bool {
+        self.clients.get(&id).is_some_and(|c| c.conn == conn)
     }
 
     pub fn leave(&mut self, conn: u64) {
@@ -217,8 +228,25 @@ impl Hub {
     }
 
     pub fn frame(&mut self, conn: u64, frame: &Value, now: i64) {
-        if frame["t"] == "abort" {
-            self.sessions.remove(&conn);
+        match frame["t"].as_str() {
+            Some("abort") => {
+                self.sessions.remove(&conn);
+                return;
+            }
+            Some("mute") => {
+                let s = self.sessions.get_mut(&conn);
+                if let Some(s) = s.filter(|s| s.phase == Phase::Waiting) {
+                    s.settle(Phase::Working);
+                    s.muted = true;
+                }
+                return;
+            }
+            _ => {}
+        }
+        if frame["snapshot"] == true {
+            if let Ok(s) = AgentSession::deserialize(frame) {
+                self.sessions.insert(conn, AgentSession { id: conn, ..s });
+            }
             return;
         }
         // 清掉的会话等下一次上报再出现
@@ -237,22 +265,33 @@ impl Hub {
         }
     }
 
-    pub fn hook(&mut self, hosts: &[u32], frame: &Value, now: i64) {
-        if let Some(conn) = self.owner(hosts) {
-            self.frame(conn, frame, now);
+    pub fn snapshot(&self, id: u64) -> Option<Value> {
+        let s = self.sessions.get(&id)?;
+        let mut frame = json!(s);
+        frame["snapshot"] = true.into();
+        // 旧版岛按此显示
+        frame["t"] = match s.phase {
+            Phase::Working => "report",
+            Phase::Waiting => "waiting",
+            Phase::Idle => "idle",
         }
+        .into();
+        Some(frame)
     }
 
-    pub fn settle(&mut self, id: u64) {
-        match self.sessions.get_mut(&id) {
-            Some(s) if s.phase == Phase::Waiting => {
-                s.settle(Phase::Working);
-                s.muted = true;
-            }
-            _ => {
-                self.sessions.remove(&id);
-            }
-        }
+    pub fn hook(&mut self, hosts: &[u32], frame: &Value, now: i64) -> Option<u64> {
+        let id = self.owner(hosts)?;
+        self.frame(id, frame, now);
+        Some(id)
+    }
+
+    /// 返回等效的帧
+    pub fn settle(&mut self, id: u64) -> Value {
+        let s = self.sessions.get(&id);
+        let waiting = s.is_some_and(|s| s.phase == Phase::Waiting);
+        let frame = json!({ "t": if waiting { "mute" } else { "abort" } });
+        self.frame(id, &frame, 0);
+        frame
     }
 
     pub fn forget(&mut self, tool: &str) {
@@ -443,14 +482,31 @@ mod tests {
     }
 
     #[test]
-    fn resent_reports_are_marked_until_the_next_one() {
+    fn older_islands_can_still_read_a_snapshot() {
         let mut hub = hub();
-        let mut r = report(&["a", "b"], 1);
-        r["late"] = true.into();
-        hub.frame(1, &r, 1);
-        assert!(hub.sessions()[0].late);
-        hub.frame(1, &report(&["a", "b"], 2), 2);
-        assert!(!hub.sessions()[0].late);
+        hub.frame(1, &report(&["a", "b"], 2), 1);
+        let f = hub.snapshot(1).unwrap();
+        assert_eq!((&f["t"], &f["step"]), (&json!("report"), &json!(2)));
+        assert_eq!(f["stages"], json!(["a", "b"]));
+        hub.frame(1, &json!({ "t": "waiting", "ask": "plan" }), 2);
+        let f = hub.snapshot(1).unwrap();
+        assert_eq!((&f["t"], &f["ask"]), (&json!("waiting"), &json!("plan")));
+        hub.frame(1, &json!({ "t": "stop" }), 3);
+        assert_eq!(hub.snapshot(1).unwrap()["t"], "idle");
+    }
+
+    #[test]
+    fn a_client_that_comes_back_takes_over_its_session() {
+        let mut hub = Hub::default();
+        let client = |key: &str| Client {
+            key: key.into(),
+            ..Default::default()
+        };
+        assert_eq!(hub.join(1, client("a")), 1);
+        assert_eq!(hub.join(2, client("a")), 1);
+        assert!(hub.holds(1, 2) && !hub.holds(1, 1));
+        assert_eq!(hub.join(3, client("")), 3);
+        assert_eq!(hub.join(4, client("")), 4);
     }
 
     #[test]

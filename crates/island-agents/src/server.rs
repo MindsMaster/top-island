@@ -13,6 +13,7 @@ use crate::TOKEN;
 const MAX_LINE: u64 = 256 * 1024;
 const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(1);
+const REJOIN_WAIT: Duration = Duration::from_secs(2);
 
 pub trait Host: Send + Sync + 'static {
     fn sessions(&self, list: &[AgentSession]);
@@ -96,7 +97,8 @@ impl Server {
 
     pub fn settle(&self, id: u64) {
         let mut inner = self.shared.lock();
-        inner.hub.settle(id);
+        let frame = inner.hub.settle(id);
+        inner.echo(id, &frame, now_ms());
         self.shared.host.sessions(&inner.hub.sessions());
     }
 
@@ -141,7 +143,10 @@ impl Shared {
         if client.source.is_empty() {
             if let Some(frame) = read_frame(&mut reader) {
                 let mut inner = self.lock();
-                inner.hub.hook(&client.hosts, &frame, now_ms());
+                let now = now_ms();
+                if let Some(id) = inner.hub.hook(&client.hosts, &frame, now) {
+                    inner.echo(id, &frame, now);
+                }
                 self.host.sessions(&inner.hub.sessions());
             }
             return;
@@ -150,26 +155,38 @@ impl Shared {
             return;
         };
         let _ = reader.get_ref().set_read_timeout(None);
-        {
+        let rejoins = !client.key.is_empty();
+        let id = {
             let mut inner = self.lock();
             let _ = writeln!(stream, "{}", access_frame(inner.access));
-            inner.streams.insert(conn, stream);
-            inner.hub.join(conn, client);
+            let id = inner.hub.join(conn, client);
+            inner.streams.insert(id, stream);
             self.host.tools(&inner.hub.tools());
-        }
+            id
+        };
         while let Some(frame) = read_frame(&mut reader) {
             let mut inner = self.lock();
+            if !inner.hub.holds(id, conn) {
+                return;
+            }
             if frame["t"] == "call" {
-                self.call(&mut inner, conn, frame);
+                self.call(&mut inner, id, frame);
             } else {
-                inner.hub.frame(conn, &frame, now_ms());
+                let now = frame["at"].as_i64().unwrap_or_else(now_ms);
+                inner.hub.frame(id, &frame, now);
                 self.host.sessions(&inner.hub.sessions());
             }
         }
+        if rejoins {
+            std::thread::sleep(REJOIN_WAIT);
+        }
         let mut inner = self.lock();
-        inner.streams.remove(&conn);
-        inner.calls.retain(|_, (from, _)| *from != conn);
-        inner.hub.leave(conn);
+        if !inner.hub.holds(id, conn) {
+            return;
+        }
+        inner.streams.remove(&id);
+        inner.calls.retain(|_, (from, _)| *from != id);
+        inner.hub.leave(id);
         self.host.sessions(&inner.hub.sessions());
         self.host.tools(&inner.hub.tools());
     }
@@ -196,6 +213,14 @@ impl Shared {
 }
 
 impl Inner {
+    /// 接入程序不知道岛自己做的改动
+    fn echo(&mut self, id: u64, frame: &Value, now: i64) {
+        if let Some(stream) = self.streams.get_mut(&id) {
+            let frame = json!({ "t": "echo", "frame": frame, "at": now });
+            let _ = writeln!(stream, "{frame}");
+        }
+    }
+
     fn reply(&mut self, id: u64, text: &str, error: bool) {
         let Some((conn, call)) = self.calls.remove(&id) else {
             return;
@@ -251,7 +276,7 @@ fn read_frame(reader: &mut BufReader<TcpStream>) -> Option<Value> {
     serde_json::from_str(&line).ok()
 }
 
-fn now_ms() -> i64 {
+pub fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as i64)

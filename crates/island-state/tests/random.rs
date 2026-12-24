@@ -198,7 +198,6 @@ fn event(r: &mut Rng, m: &Model, now: &ZonedDateTime) -> Event {
                     detail: word(r),
                     ask: r.of(&["", "plan", "question"]).into(),
                     muted: r.yes(15),
-                    late: r.yes(10),
                     stages: (0..r.n(6)).map(|_| word(r)).collect(),
                     step: r.n(9) as usize,
                     count: r.yes(40).then(|| Count {
