@@ -400,7 +400,12 @@ Section Uninstall
       Delete "$DESKTOP\${PRODUCTNAME}.lnk"
     ${EndIf}
 
+    ; 自启值名见 autolaunch.rs
+    DeleteRegValue HKCU "${RUN_KEY}" "${BUNDLEID}"
+    DeleteRegValue HKCU "${STARTUP_APPROVED_KEY}" "${BUNDLEID}"
+    ; 0.0.2 前自启值名是产品名
     DeleteRegValue HKCU "${RUN_KEY}" "${PRODUCTNAME}"
+    DeleteRegValue HKCU "${STARTUP_APPROVED_KEY}" "${PRODUCTNAME}"
   ${EndIf}
 
   DeleteRegKey HKCU "${UNINSTKEY}"
@@ -409,12 +414,6 @@ Section Uninstall
   ${IfNot} ${Silent}
   ${AndIf} $PassiveMode <> 1
   ${AndIf} $UpdateMode <> 1
-    ; 自启值名见 autolaunch.rs
-    DeleteRegValue HKCU "${RUN_KEY}" "${BUNDLEID}"
-    DeleteRegValue HKCU "${STARTUP_APPROVED_KEY}" "${BUNDLEID}"
-    ; 0.0.2 前自启值名是产品名
-    DeleteRegValue HKCU "${STARTUP_APPROVED_KEY}" "${PRODUCTNAME}"
-
     MessageBox MB_YESNO|MB_ICONQUESTION "$(deleteData)" IDNO skipData
       DeleteRegKey HKCU "${MANUPRODUCTKEY}"
       DeleteRegKey /ifempty HKCU "${MANUKEY}"
