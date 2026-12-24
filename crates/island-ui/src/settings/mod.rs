@@ -317,16 +317,20 @@ impl Render for Settings {
             .border_1()
             .border_color(c.line);
         let id = self.entry().1;
-        let scroll = Scroll::new(format!("page-{id}")).bar().size_full().child(
-            div()
-                .relative()
-                .top(px(3.0 * (1.0 - turn)))
-                .opacity(turn)
-                .w_full()
-                .pr(px(THUMB))
-                .pb(px(24.0))
-                .child(self.page.clone()),
-        );
+        let scroll = Scroll::new(format!("page-{id}"))
+            .bar()
+            .spill(PAD, PAD - THUMB)
+            .size_full()
+            .child(
+                div()
+                    .relative()
+                    .top(px(3.0 * (1.0 - turn)))
+                    .opacity(turn)
+                    .w_full()
+                    .pr(px(THUMB))
+                    .pb(px(24.0))
+                    .child(self.page.clone()),
+            );
         let body = div()
             .absolute()
             .top_0()

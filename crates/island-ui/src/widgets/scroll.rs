@@ -31,6 +31,7 @@ pub struct Scroll {
     under: Option<Hsla>,
     row: Option<f32>,
     bar: bool,
+    spill: (f32, f32),
 }
 
 struct State {
@@ -58,6 +59,7 @@ impl Scroll {
             under: None,
             row: None,
             bar: false,
+            spill: (0.0, 0.0),
         }
     }
 
@@ -68,6 +70,12 @@ impl Scroll {
 
     pub fn bar(mut self) -> Self {
         self.bar = true;
+        self
+    }
+
+    /// 裁剪边左右外扩 内容不动
+    pub fn spill(mut self, left: f32, right: f32) -> Self {
+        self.spill = (left, right);
         self
     }
 
@@ -123,12 +131,13 @@ impl RenderOnce for Scroll {
         let room = view - tall;
         let top = if max > 0.0 { at / max * room } else { 0.0 };
 
+        let (left, right) = self.spill;
         let under = self.under.unwrap_or(c.surface);
         let veil = |angle: f32, height: f32, near: f32| {
             div()
                 .absolute()
-                .left_0()
-                .right_0()
+                .left(px(-left))
+                .right(px(-right))
                 .h(px(height))
                 .opacity((near / 24.0).clamp(0.0, 1.0))
                 .bg(linear_gradient(
@@ -219,7 +228,10 @@ impl RenderOnce for Scroll {
                 .id((self.id.clone(), "view"))
                 .flex()
                 .flex_col()
-                .w_full()
+                .ml(px(-left))
+                .mr(px(-right))
+                .pl(px(left))
+                .pr(px(right))
                 .flex_grow_1()
                 .min_h_0()
                 .overflow_y_hidden()
@@ -244,7 +256,8 @@ impl RenderOnce for Scroll {
                 ),
         )
         .child(veil(180.0, 20.0, at).top_0())
-        .child(veil(0.0, 20.0, max - at).bottom_0())
+        // 外扩后会盖到设置窗的圆角外
+        .child(veil(0.0, 20.0, max - at).bottom_0().rounded_b(px(left)))
         .when(shown > 0.0, |el| {
             el.child(
                 div()

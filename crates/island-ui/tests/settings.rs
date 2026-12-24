@@ -1,4 +1,4 @@
-use gpui::{point, px};
+use gpui::{point, px, Pixels};
 use island_core::settings::{AgentAccess, LangPref, Theme};
 use island_core::AppSettings;
 use island_state::message::{Display, IntegrationStatus as Status, Section, Update, WechatKey};
@@ -262,6 +262,35 @@ fn cities_reorder_by_drag_and_by_keys() {
         s.keys("tab");
     }
     panic!("键盘走不到拖动柄");
+}
+
+#[test]
+fn city_buttons_keep_both_ends() {
+    let mut s = Stage::full(DARK, 1.25, Section::Weather).unwrap();
+    let ends = |s: &mut Stage, name| {
+        let shot = s.shot().unwrap();
+        let edge = |x: Pixels| (f32::from(x) * 1.25).round() as u32;
+        let at = s.bounds(name);
+        let (left, right) = (edge(at.left()), edge(at.right()));
+        let column = |x: u32| -> Vec<_> {
+            let rows = edge(at.top())..edge(at.bottom());
+            rows.map(|y| *shot.get_pixel(x, y)).collect()
+        };
+        let ends = (column(left), column(right - 1));
+        assert!(ends.0 != column(left - 2), "{name} 没有底");
+        ends
+    };
+    let remove = s.center("remove-r1");
+    s.point_to(remove);
+    s.settle();
+    let (left, right) = ends(&mut s, "remove-r1");
+    assert!(left == right);
+
+    press(&mut s, "add-city");
+    s.keys("shift-tab shift-tab");
+    s.settle();
+    let (left, right) = ends(&mut s, "grip-r2");
+    assert!(left == right);
 }
 
 #[test]
