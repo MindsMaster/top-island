@@ -1,10 +1,11 @@
 use std::fmt;
+use std::time::Instant;
 
 use gpui::prelude::*;
 use gpui::{div, px, AnyElement, App, ElementId, Window};
 
 use super::{run, FULL};
-use crate::motion::{reduced, Feel, Spring, SWAP};
+use crate::motion::{reduced, Fade, Feel, Spring, SWAP};
 
 const SHIFT: f32 = 28.0;
 const OUT: Feel = Feel {
@@ -34,6 +35,33 @@ struct Pane<K> {
     key: K,
     x: Spring,
     shown: Spring,
+    /// 减少动态时的起点与淡变
+    fade: Option<(f32, Fade)>,
+}
+
+impl<K> Pane<K> {
+    fn new(key: K, x: f32, shown: f32, now: Instant) -> Self {
+        Self {
+            key,
+            x: Spring::at(x, now),
+            shown: Spring::at(shown, now),
+            fade: None,
+        }
+    }
+
+    fn shown(&self, now: Instant) -> f32 {
+        let to = self.shown.target();
+        self.fade.map_or(self.shown.value(), |(from, fade)| {
+            from + (to - from) * fade.progress(now)
+        })
+    }
+
+    fn aim(&mut self, x: f32, shown: f32, feel: Feel, now: Instant) {
+        let from = self.shown(now).max(0.0);
+        self.fade = reduced().then(|| (from, Fade::new(now, 0, 100)));
+        self.x.aim(x, feel, now);
+        self.shown.aim(shown, feel, now);
+    }
 }
 
 struct State<K> {
@@ -62,11 +90,7 @@ impl<K: Clone + PartialEq + 'static> RenderOnce for Swap<K> {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let now = cx.background_executor().now();
         let state = window.use_keyed_state((self.id.clone(), "panes"), cx, |_, _| State {
-            panes: vec![Pane {
-                key: self.key.clone(),
-                x: Spring::at(0.0, now),
-                shown: Spring::at(FULL, now),
-            }],
+            panes: vec![Pane::new(self.key.clone(), 0.0, FULL, now)],
             at: self.at,
         });
         let panes: Vec<_> = state.update(cx, |state, cx| {
@@ -75,20 +99,14 @@ impl<K: Clone + PartialEq + 'static> RenderOnce for Swap<K> {
                 let side = if self.at > state.at { SHIFT } else { -SHIFT };
                 let side = if reduced() { 0.0 } else { side };
                 for pane in &mut state.panes {
-                    pane.x.aim(-side, OUT, now);
-                    pane.shown.aim(0.0, OUT, now);
+                    pane.aim(-side, 0.0, OUT, now);
                 }
                 let back = state.panes.iter().position(|pane| pane.key == self.key);
                 let mut pane = match back {
                     Some(i) => state.panes.remove(i),
-                    None => Pane {
-                        key: self.key.clone(),
-                        x: Spring::at(side, now),
-                        shown: Spring::at(UNSEEN, now),
-                    },
+                    None => Pane::new(self.key.clone(), side, UNSEEN, now),
                 };
-                pane.x.aim(0.0, SWAP, now);
-                pane.shown.aim(FULL, SWAP, now);
+                pane.aim(0.0, FULL, SWAP, now);
                 state.panes.push(pane);
             }
             state.at = self.at;
@@ -97,12 +115,16 @@ impl<K: Clone + PartialEq + 'static> RenderOnce for Swap<K> {
                 springs.extend([&mut pane.x, &mut pane.shown]);
             }
             run(&mut springs, window, cx);
+            let mut fades = state.panes.iter().filter_map(|pane| pane.fade);
+            if fades.any(|(_, fade)| fade.linear(now) < 1.0) {
+                window.request_animation_frame();
+            }
             state
                 .panes
-                .retain(|pane| pane.shown.target() > 0.0 || pane.shown.value() > 0.0);
+                .retain(|pane| pane.shown.target() > 0.0 || pane.shown(now) > 0.0);
             let panes = state.panes.iter();
             panes
-                .map(|pane| (pane.key.clone(), pane.x.value(), pane.shown.value() / FULL))
+                .map(|pane| (pane.key.clone(), pane.x.value(), pane.shown(now) / FULL))
                 .collect()
         });
         let last = panes.len() - 1;

@@ -2,7 +2,7 @@ use gpui::prelude::*;
 use gpui::{div, point, px, ScrollDelta, ScrollEvent, ScrollSource, TouchPhase};
 use island_ui::widgets::rig::Rig;
 use island_ui::widgets::{Fold, List, Roll, Scroll, Swap};
-use island_ui::{Lang, Look};
+use island_ui::{set_reduced, Lang, Look};
 
 const LOOK: Look = Look {
     lang: Lang::Zh,
@@ -60,6 +60,42 @@ fn rig(bits: Bits) -> Rig<Bits> {
         },
     )
     .unwrap()
+}
+
+#[test]
+fn swap_only_fades_when_motion_is_reduced() {
+    set_reduced(true);
+    let mut r = Rig::new(
+        LOOK,
+        1.0,
+        (100.0, 100.0),
+        |_, _| 0,
+        |key, _, _| {
+            div()
+                .size_full()
+                .child(Swap::new("swap", *key, *key, |key, _, _| {
+                    let color = if *key == 0 { 0xff0000 } else { 0x00ff00 };
+                    div().size_full().bg(gpui::rgb(color))
+                }))
+        },
+    )
+    .unwrap();
+    let seen = |r: &mut Rig<i32>| {
+        let shot = r.shot().unwrap();
+        assert_eq!(shot.get_pixel(1, 50), shot.get_pixel(98, 50));
+        let [red, green, ..] = shot.get_pixel(1, 50).0;
+        (red, green)
+    };
+    for (key, ends) in [(1, (0, 255)), (0, (255, 0))] {
+        r.change(|k, _, _| *k = key);
+        r.run(48);
+        let (red, green) = seen(&mut r);
+        assert!(red > 0 && green > 0, "{red} {green}");
+        r.run(80);
+        assert_eq!(seen(&mut r), ends);
+        assert!(!r.wants_frame());
+    }
+    set_reduced(false);
 }
 
 struct Dice(u64);

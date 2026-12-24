@@ -196,6 +196,22 @@ fn reduced_motion_has_no_sweep() {
 }
 
 #[test]
+fn reduced_motion_changes_content_in_place() {
+    set_reduced(true);
+    let mut s = Stage::new(DARK, 4.0).unwrap();
+    let at = s.center("pill");
+    s.point_to(at);
+    let mut tops = Vec::new();
+    for _ in 0..40 {
+        s.run(16);
+        tops.extend(s.find("date").map(|b| b.top()));
+    }
+    set_reduced(false);
+    tops.dedup();
+    assert_eq!(tops.len(), 1, "{tops:?}");
+}
+
+#[test]
 fn alert_buttons_wait_a_moment_after_appearing() {
     for hidden in [false, true] {
         for (wait, taken) in [(48, false), (220, true)] {

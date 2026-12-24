@@ -9,7 +9,7 @@ use gpui::{
     GlobalElementId, InspectorElementId, IntoElement, LayoutId, Pixels, Point, Size, Style, Window,
 };
 
-use crate::motion::{Feel, Spring, CLOSE, FINE, SWAP};
+use crate::motion::{reduced, Feel, Spring, CLOSE, FINE, SWAP};
 
 const RISE: f32 = 3.0;
 /// 字形缓存不会清 字号须分档
@@ -480,7 +480,8 @@ impl Element for Plate {
         // 外形的左边取整后忽左忽右
         let middle = window.viewport_size().width / 2.0 + px(self.x);
         let floats = Floats::default();
-        let low = RISE * (1.0 - self.shown);
+        let rise = if reduced() { 0.0 } else { RISE };
+        let low = rise * (1.0 - self.shown);
         let rise = point(px(0.0), px(low));
         let scope = Scope {
             morphs: self.stage.0.clone(),
