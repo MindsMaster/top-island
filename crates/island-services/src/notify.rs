@@ -362,9 +362,18 @@ pub(crate) fn strip_file_scheme(src: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use island_windows::WinError;
+
+    /// 不起监视线程
+    pub(crate) fn pretend_watching() {
+        lock_state().watching = true;
+    }
+
+    pub(crate) fn suppressing() -> bool {
+        lock_state().suppress
+    }
 
     fn toast(id: i64) -> WpnToast {
         WpnToast {

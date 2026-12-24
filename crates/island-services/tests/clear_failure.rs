@@ -14,7 +14,7 @@ fn failed_clear_keeps_everything() {
         let blocked = store.with_file_name(name);
         let _ = std::fs::remove_file(&blocked);
         create_dir(&blocked).unwrap();
-        assert!(persist::clear().is_err(), "{name}");
+        assert!(persist::clear(|| Ok(())).is_err(), "{name}");
         assert_eq!(persist::get("a"), Some(1.into()), "{name}");
         remove_dir(&blocked).unwrap();
         dispatch::flush();

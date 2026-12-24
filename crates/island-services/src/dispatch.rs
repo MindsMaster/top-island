@@ -106,8 +106,12 @@ pub fn run(command: Command, leave: impl FnOnce(Leave) + Send + 'static) {
         Command::Store(key, value) => DISK.post(move || note("存盘", persist::set(key, value))),
         Command::ClearStore => DISK.attempt(command, || {
             notify::release_banners();
-            wechat::forget_key()?;
-            persist::clear()?;
+            if let Err(e) = persist::clear(wechat::forget_key) {
+                let settings = settings::load();
+                notify::sync(&settings);
+                wechat::sync(&settings);
+                return Err(e);
+            }
             leave(Leave::Restart);
             Ok(())
         }),
@@ -243,4 +247,89 @@ pub(crate) fn apply(settings: island_core::AppSettings) {
             WechatKey::Missing
         }));
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs::{create_dir, create_dir_all, read, remove_dir, remove_dir_all, OpenOptions};
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::process::Command as Process;
+
+    const FILE_SHARE_READ: u32 = 1;
+
+    /// 数据目录须在进程启动前换掉
+    #[test]
+    fn failed_clear_keeps_the_key_and_the_services() {
+        const CHILD: &str = "TOP_ISLAND_TEST_DATA";
+        if let Ok(data) = std::env::var(CHILD) {
+            assert_eq!(std::env::var("APPDATA").unwrap(), data);
+            return check_failed_clear();
+        }
+        let data = std::env::temp_dir().join(format!("top-island-keep-{}", std::process::id()));
+        create_dir_all(&data).unwrap();
+        let status = Process::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "dispatch::tests::failed_clear_keeps_the_key_and_the_services",
+            ])
+            .envs([CHILD, "APPDATA", "TMP", "TEMP"].map(|name| (name, &data)))
+            .status()
+            .unwrap();
+        remove_dir_all(&data).unwrap();
+        assert!(status.success());
+    }
+
+    fn check_failed_clear() {
+        let (tx, left) = channel();
+        let clear = || {
+            let tx = tx.clone();
+            run(Command::ClearStore, move |how| tx.send(how).unwrap());
+            flush();
+        };
+        let mut settings = island_core::AppSettings::default();
+        settings.notifications.enabled = true;
+        settings.notifications.suppress_banner = true;
+        settings.notifications.wechat = true;
+        let saved = serde_json::to_value(&settings).unwrap();
+        persist::set("settings", saved.clone()).unwrap();
+        let key = wechat::tests::plant_key();
+        notify::tests::pretend_watching();
+        notify::sync(&settings);
+        wechat::sync(&settings);
+        let kept = |step: &str| {
+            assert!(left.try_recv().is_err(), "{step}");
+            assert!(key.exists(), "{step}");
+            assert!(wechat::tests::running(), "{step}");
+            assert!(notify::tests::suppressing(), "{step}");
+        };
+        kept("start");
+
+        let store = key.with_file_name("store.json");
+        let blocked = key.with_file_name("store.json.tmp");
+        create_dir(&blocked).unwrap();
+        clear();
+        kept("store");
+        remove_dir(&blocked).unwrap();
+
+        let locked = OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(&key)
+            .unwrap();
+        clear();
+        kept("key");
+        drop(locked);
+        persist::set("later", 1.into()).unwrap();
+        let on_disk: serde_json::Value = serde_json::from_slice(&read(&store).unwrap()).unwrap();
+        assert_eq!(
+            on_disk,
+            serde_json::json!({ "settings": saved, "later": 1 })
+        );
+
+        clear();
+        assert_eq!(left.try_recv(), Ok(Leave::Restart));
+        assert!(!key.exists() && !wechat::tests::running() && !notify::tests::suppressing());
+        assert_eq!(read(&store).unwrap(), b"{}");
+    }
 }

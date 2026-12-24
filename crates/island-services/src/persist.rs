@@ -126,11 +126,13 @@ pub(crate) fn retry() -> AppResult<()> {
     save(&guard)
 }
 
-/// 此后不再存盘 须随即重启
-pub fn clear() -> AppResult<()> {
+/// 成功后不再存盘 须随即重启
+pub fn clear(last: impl FnOnce() -> AppResult<()>) -> AppResult<()> {
     let mut guard = lock();
     let bak = store().path.with_file_name("store.json.bak");
-    let done = flush(&serde_json::Map::new()).and_then(|()| crate::paths::remove(&bak));
+    let done = flush(&serde_json::Map::new())
+        .and_then(|()| crate::paths::remove(&bak))
+        .and_then(|()| last());
     if done.is_err() {
         // 盘上可能已是空表
         let _ = save(&guard);

@@ -402,3 +402,24 @@ fn poll_once(
         event::emit(Event::Notifications(items));
     }
 }
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    /// 密钥无效 轮询线程随即退出
+    pub(crate) fn plant_key() -> PathBuf {
+        store_key(&StoredKey {
+            key_hex: "bad".into(),
+            wxid: String::new(),
+            data_dir: "none".into(),
+            recovered_at: 0,
+        })
+        .unwrap();
+        key_file().unwrap()
+    }
+
+    pub(crate) fn running() -> bool {
+        WORKER.lock().unwrap().is_some()
+    }
+}
