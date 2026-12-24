@@ -27,6 +27,9 @@ const PRESSED: u32 = RI_MOUSE_BUTTON_1_DOWN
 
 const WATCH_CHANGED: u32 = WM_APP;
 
+const RECHECK: usize = 1;
+const RECHECK_MS: u32 = 10;
+
 /// 岛以外最近的前台窗口
 static FRONT: AtomicIsize = AtomicIsize::new(0);
 
@@ -286,8 +289,17 @@ unsafe extern "system" fn input_wnd_proc(
                         st.leave();
                     }
                 }
+                // 光标位置可能晚于这条消息更新
+                SetTimer(Some(hwnd), RECHECK, RECHECK_MS, None);
                 // WM_INPUT 必须交 DefWindowProc 清理
                 DefWindowProcW(hwnd, msg, wparam, lparam)
+            }
+            WM_TIMER => {
+                let _ = KillTimer(Some(hwnd), RECHECK);
+                if let Some(st) = lock_hover().as_mut() {
+                    st.evaluate(cursor_position());
+                }
+                LRESULT(0)
             }
             WATCH_CHANGED => {
                 listen_keyboard(hwnd);
