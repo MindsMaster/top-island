@@ -128,9 +128,7 @@ pub fn activate(aumid: &str, launch: &str, kind: &str) -> AppResult<()> {
     if aumid == "wechat" {
         return open("weixin://", None);
     }
-    if island_windows::activate::activate_toast(aumid, launch, kind) == "failed" {
-        return Err(AppError::new(format!("error.io: 唤起 {aumid} 失败")));
-    }
+    island_windows::activate::activate_toast(aumid, launch, kind)?;
     Ok(())
 }
 

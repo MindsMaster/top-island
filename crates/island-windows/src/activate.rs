@@ -7,6 +7,8 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 
+use crate::error::{Result, WinError};
+
 fn custom_activator(aumid: &str) -> Option<String> {
     crate::appid::registry_value(aumid, "CustomActivator")
 }
@@ -68,7 +70,7 @@ fn shell_open(file: &str, params: Option<&str>) -> bool {
     result.0 as usize > 32
 }
 
-pub fn activate_toast(aumid: &str, launch: &str, atype: &str) -> String {
+pub fn activate_toast(aumid: &str, launch: &str, atype: &str) -> Result<()> {
     // 重复 CoInitializeEx 返回 S_FALSE 无害
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
@@ -76,7 +78,7 @@ pub fn activate_toast(aumid: &str, launch: &str, atype: &str) -> String {
 
     if atype.eq_ignore_ascii_case("protocol") && !launch.is_empty() {
         if shell_open(launch, None) {
-            return "protocol".into();
+            return Ok(());
         }
         eprintln!("[notify] protocol 直开失败，继续走激活链({aumid})");
     }
@@ -96,7 +98,7 @@ pub fn activate_toast(aumid: &str, launch: &str, atype: &str) -> String {
                             )
                         };
                         if hr.is_ok() {
-                            return "com".into();
+                            return Ok(());
                         }
                         eprintln!("[notify] COM 激活回调返回失败({aumid}): {hr:?}");
                     }
@@ -122,16 +124,30 @@ pub fn activate_toast(aumid: &str, launch: &str, atype: &str) -> String {
                 manager.ActivateApplication(&HSTRING::from(aumid), &HSTRING::from(launch), AO_NONE)
             };
             match activated {
-                Ok(_) => return "aam".into(),
+                Ok(_) => return Ok(()),
                 Err(e) => eprintln!("[notify] AAM 激活失败({aumid}): {e}"),
             }
         }
         Err(e) => eprintln!("[notify] 创建应用激活管理器失败: {e}"),
     }
 
-    if shell_open("explorer.exe", Some(&format!(r"shell:AppsFolder\{aumid}"))) {
-        return "shell".into();
+    // explorer 找不到应用也算成功
+    let app = format!(r"shell:AppsFolder\{aumid}");
+    if crate::appid::shell_item(app.as_ref()).is_none() {
+        return Err(WinError::api("唤起应用", format!("找不到 {aumid}")));
     }
-    eprintln!("[notify] shell:AppsFolder 兜底失败({aumid})");
-    "failed".into()
+    if !shell_open("explorer.exe", Some(&app)) {
+        return Err(WinError::api("唤起应用", format!("打开 {app} 失败")));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn uninstalled_app_is_reported_as_failed() {
+        assert!(activate_toast("top-island.test.no-such-app", "", "").is_err());
+    }
 }

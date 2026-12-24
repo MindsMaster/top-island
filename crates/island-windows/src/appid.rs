@@ -205,7 +205,7 @@ fn shortcut_aumid(lnk: &Path) -> Option<String> {
     take_pwstr(value).filter(|s| !s.is_empty())
 }
 
-fn shell_item(name: &std::ffi::OsStr) -> Option<IShellItem2> {
+pub(crate) fn shell_item(name: &std::ffi::OsStr) -> Option<IShellItem2> {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         SHCreateItemFromParsingName::<_, Option<&IBindCtx>, IShellItem2>(&HSTRING::from(name), None)
