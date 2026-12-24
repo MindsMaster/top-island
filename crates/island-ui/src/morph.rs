@@ -218,7 +218,7 @@ impl Shared {
                 for i in 0..5 {
                     track.gap[i].place(seen[i] - end[i], now);
                     track.gap[i].aim(0.0, feel, now);
-                    track.gap[i].push(speed[i]);
+                    track.gap[i].push(speed[i], now);
                 }
             }
         }
@@ -463,7 +463,7 @@ impl Element for Plate {
                     let (at, speed) = (slide.value(), slide.speed());
                     slide.place(at + (wide - was) / 2.0, now);
                     slide.aim(0.0, SWAP, now);
-                    slide.push(speed);
+                    slide.push(speed, now);
                 }
                 if !slide.settled() {
                     window.request_animation_frame();

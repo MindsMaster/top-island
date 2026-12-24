@@ -73,7 +73,8 @@ impl Spring {
         }
     }
 
-    pub fn push(&mut self, speed: f32) {
+    pub fn push(&mut self, speed: f32, now: Instant) {
+        self.advance(now);
         if !reduced() {
             self.velocity += speed;
         }

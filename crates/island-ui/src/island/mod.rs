@@ -491,8 +491,8 @@ impl Island {
         if self.nudged != nudge {
             self.nudged = nudge;
             if nudge.is_some() {
-                self.width.push(KICK.0);
-                self.height.push(KICK.1);
+                self.width.push(KICK.0, now);
+                self.height.push(KICK.1, now);
             }
             if matches!(nudge, Some(Nudge::Done | Nudge::Alert)) && !reduced() {
                 self.sweep = Some((Sweep::new(now), vivid));

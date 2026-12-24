@@ -286,6 +286,21 @@ fn leaving_buttons_take_no_second_click() {
 }
 
 #[test]
+fn an_alert_after_a_long_rest_still_nudges() {
+    let mut s = Stage::new(DARK, 4.0).unwrap();
+    s.settle();
+    s.cx.background_executor()
+        .advance_clock(Duration::from_secs(10));
+    give(&mut s, web());
+    let mut tallest = 0.0f32;
+    for _ in 0..20 {
+        s.run(16);
+        tallest = tallest.max(s.bounds("pill").size.height.into());
+    }
+    assert!(tallest > 40.5, "最高 {tallest}");
+}
+
+#[test]
 fn agents_waiting_in_fullscreen_only_lights_the_edge() {
     let mut s = stage();
     s.change(|i, window, cx| i.set_fullscreen(true, window, cx));
