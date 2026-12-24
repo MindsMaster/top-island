@@ -200,6 +200,17 @@ fn sign(file: &Path, key: &minisign::SecretKey) -> Result<String> {
     Ok(STANDARD.encode(signature.to_string()))
 }
 
+/// 依上传顺序 清单一到就会被更新检查读到
+fn release_names(version: &str) -> [String; 3] {
+    let installer = format!("TopIsland_{version}_x64-setup.exe");
+    let signature = format!("{installer}.sig");
+    [
+        installer,
+        signature,
+        format!("{}.json", channel_of(version)),
+    ]
+}
+
 fn build() -> Result<()> {
     let key = secret_key()?;
     build_bridge()?;
@@ -207,11 +218,11 @@ fn build() -> Result<()> {
 
     let out = PathBuf::from("release-feed");
     std::fs::create_dir_all(&out).context("创建 release-feed/")?;
-    let name = format!("TopIsland_{VERSION}_x64-setup.exe");
+    let [name, sig, manifest] = release_names(VERSION);
     let exe = out.join(&name);
     installer(Path::new("target/release/top-island-gpui.exe"), &exe)?;
     let signature = sign(&exe, &key)?;
-    std::fs::write(out.join(format!("{name}.sig")), &signature).context("写签名")?;
+    std::fs::write(out.join(sig), &signature).context("写签名")?;
 
     let feed = serde_json::json!({
         "version": VERSION,
@@ -226,14 +237,10 @@ fn build() -> Result<()> {
             }
         }
     });
-    let channel = channel_of(VERSION);
-    std::fs::write(
-        out.join(format!("{channel}.json")),
-        serde_json::to_string_pretty(&feed)?,
-    )
-    .context("写 feed json")?;
+    std::fs::write(out.join(manifest), serde_json::to_string_pretty(&feed)?)
+        .context("写 feed json")?;
 
-    println!("渠道: {channel}，产物在 release-feed/");
+    println!("渠道: {}，产物在 release-feed/", channel_of(VERSION));
     println!("检查无误后手动执行 cargo xtask publish 上传 Nexus");
     Ok(())
 }
@@ -274,33 +281,27 @@ fn repo_creds() -> Result<(String, String)> {
     }
 }
 
+fn read_release(dir: &Path, version: &str) -> Result<Vec<(String, Vec<u8>)>> {
+    let read = |name: String| {
+        let path = dir.join(&name);
+        let body = std::fs::read(&path)
+            .with_context(|| format!("读 {}（先 cargo xtask build）", path.display()))?;
+        Ok((name, body))
+    };
+    release_names(version).into_iter().map(read).collect()
+}
+
 fn publish() -> Result<()> {
     let (user, pass) = repo_creds()?;
-    let dir = PathBuf::from("release-feed");
-    anyhow::ensure!(dir.is_dir(), "release-feed/ 不存在，先 cargo xtask build");
-
-    let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
-        .context("读 release-feed/")?
-        .filter_map(|e| e.ok())
-        .map(|e| e.path())
-        .filter(|p| p.is_file())
-        .collect();
-    files.sort();
-    anyhow::ensure!(!files.is_empty(), "release-feed/ 是空的");
-
-    let channel = channel_of(VERSION);
+    let files = read_release(Path::new("release-feed"), VERSION)?;
+    let base = match channel_of(VERSION) {
+        "snapshot" => NEXUS_UPLOAD_SNAPSHOTS,
+        _ => NEXUS_UPLOAD_RELEASES,
+    };
     let token = STANDARD.encode(format!("{user}:{pass}"));
-    for path in files {
-        let name = path.file_name().unwrap().to_string_lossy().into_owned();
-        // snapshot.* 文件一律进 snapshots 仓
-        let base = if name.starts_with("snapshot.") || channel == "snapshot" {
-            NEXUS_UPLOAD_SNAPSHOTS
-        } else {
-            NEXUS_UPLOAD_RELEASES
-        };
+    for (name, body) in files {
         let url = format!("{base}/{name}");
         println!("PUT {url}");
-        let body = std::fs::read(&path).with_context(|| format!("读 {}", path.display()))?;
         let resp = ureq::put(&url)
             .header("Authorization", format!("Basic {token}"))
             .content_type("application/octet-stream")
@@ -314,4 +315,30 @@ fn publish() -> Result<()> {
     }
     println!("全部上传完成");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_this_version_is_uploaded_and_the_manifest_goes_last() {
+        let dir = std::env::temp_dir().join(format!("ti-release-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (version, manifest) in [
+            ("0.1.0", "latest.json"),
+            ("0.1.1-SNAPSHOT", "snapshot.json"),
+        ] {
+            let exe = format!("TopIsland_{version}_x64-setup.exe");
+            let sig = format!("{exe}.sig");
+            let names = [exe.as_str(), sig.as_str(), manifest];
+            for name in names {
+                assert!(read_release(&dir, version).is_err(), "{name}");
+                std::fs::write(dir.join(name), name).unwrap();
+            }
+            let files = read_release(&dir, version).unwrap();
+            assert!(files.iter().map(|(name, _)| name).eq(names));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
