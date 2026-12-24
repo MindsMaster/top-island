@@ -357,6 +357,7 @@ impl Weather {
             self.view = View::Today;
         }
         if std::mem::take(&mut self.refetch) {
+            self.failures = 0;
             self.fetch(out);
         }
     }
@@ -420,7 +421,9 @@ impl Weather {
     pub fn desc(&self) -> Desc<'_> {
         match (&self.cap, self.code) {
             (None, None) if self.failed => Desc::Failed,
-            _ if self.failed && self.owner != self.target_id() => Desc::Failed,
+            _ if (self.failed || self.failures > 0) && self.owner != self.target_id() => {
+                Desc::Failed
+            }
             (Some(cap), _) => Desc::Cap(cap),
             (None, Some(code)) => Desc::Code(code),
             (None, None) => Desc::Loading,
@@ -810,9 +813,27 @@ mod tests {
         w.configure(&config(true, "b"), Lang::Zh, &mut out);
         w.take(reply(WeatherData::Failed), now(), &mut out);
         assert_eq!((w.desc(), w.next()), (Desc::Failed, now() + RETRY_MS));
+        w.tick(w.next(), &mut out);
+        assert!(w.loading);
+        assert_eq!(w.desc(), Desc::Failed);
+        w.take(reply(WeatherData::Failed), now(), &mut out);
         w.configure(&config(true, "a"), Lang::Zh, &mut out);
         w.take(reply(WeatherData::Failed), now(), &mut out);
         assert_eq!(w.desc(), Desc::Cap("多云"));
+    }
+
+    #[test]
+    fn failure_of_the_old_city_does_not_count_for_the_new_one() {
+        let mut w = start(&config(true, "a"));
+        let mut out = Vec::new();
+        w.take(reply(WeatherData::Msn(msn())), now(), &mut out);
+        w.tick(w.next(), &mut out);
+        w.configure(&config(true, "b"), Lang::Zh, &mut out);
+        w.take(reply(WeatherData::Failed), now(), &mut out);
+        assert!(w.loading);
+        assert_eq!(w.desc(), Desc::Cap("多云"));
+        w.take(reply(WeatherData::Failed), now(), &mut out);
+        assert_eq!((w.desc(), w.next()), (Desc::Failed, now() + RETRY_MS));
     }
 
     #[test]
