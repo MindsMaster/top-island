@@ -136,7 +136,7 @@ pub fn open_decrypted(key: &[u8; KEY_SIZE], db_path: &Path) -> Result<Connection
     let wal_path = wal_path_of(db_path);
     let wal = std::fs::read(&wal_path).ok();
     if wal.is_none() && wal_path.exists() {
-        eprintln!("[wechat] 读取 WAL 失败: {}", wal_path.display());
+        eprintln!("[wechat] 读取 WAL 失败");
     }
     let mut plain = decrypt::decrypt_database_with_wal(key, &file, wal.as_deref())
         .ok_or(WeChatError::InvalidKey)?;

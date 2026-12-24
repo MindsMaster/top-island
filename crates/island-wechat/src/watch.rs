@@ -34,7 +34,7 @@ pub fn wait_for_change(dir: &Path, stop: &AtomicBool) -> bool {
         ) {
             Ok(h) => h,
             Err(e) => {
-                eprintln!("[wechat] watch: 打开目录失败 {}: {e}", dir.display());
+                eprintln!("[wechat] watch: 打开目录失败: {e}");
                 return false;
             }
         };

@@ -318,20 +318,14 @@ fn read_probe_page(db_dir: &Path) -> Result<Vec<u8>> {
             .map(|x| x.eq_ignore_ascii_case("db"))
             .unwrap_or(false)
         {
-            return Err(WeChatError::api(
-                "探测库",
-                format_args!("不是 .db 文件: {}", db_dir.display()),
-            ));
+            return Err(WeChatError::api("探测库", "不是 .db 文件"));
         }
         db_dir.to_path_buf()
     } else {
         let mut dbs = vec![];
         collect_db_files(db_dir, &mut dbs);
         if dbs.is_empty() {
-            return Err(WeChatError::api(
-                "探测库",
-                format_args!("目录内未找到可用于校验的 .db: {}", db_dir.display()),
-            ));
+            return Err(WeChatError::api("探测库", "目录内未找到可用于校验的 .db"));
         }
         dbs.sort_by(|a, b| {
             let (an, bn) = (
@@ -347,10 +341,7 @@ fn read_probe_page(db_dir: &Path) -> Result<Vec<u8>> {
 
     let buf = std::fs::read(&chosen).map_err(|e| WeChatError::io("读取探测库", e))?;
     if buf.len() < PAGE_SIZE {
-        return Err(WeChatError::api(
-            "探测库",
-            format_args!("文件过小: {}", chosen.display()),
-        ));
+        return Err(WeChatError::api("探测库", "文件过小"));
     }
     Ok(buf[..PAGE_SIZE].to_vec())
 }
