@@ -355,7 +355,10 @@ impl Hand {
                 self.go(at);
             }
             4 => {
-                let (x, y) = (self.dice.within(0.0, 700.0), self.dice.within(0.0, 308.0));
+                let (x, y) = (
+                    self.dice.within(0.0, WINDOW.width),
+                    self.dice.within(0.0, 308.0),
+                );
                 self.go(point(x, y));
             }
             5 => self.go(FAR),
@@ -548,7 +551,7 @@ impl Hand {
         skip(&mut fresh, (now - start) as u64 - 64);
         for (name, step) in [
             ("收起", None),
-            ("悬停", Some(point(px(350.0), px(30.0)))),
+            ("悬停", Some(point(px(WINDOW.width / 2.0), px(30.0)))),
             ("移开", Some(FAR)),
         ] {
             if let Some(at) = step {

@@ -5,7 +5,7 @@ use island_core::NotificationItem;
 use island_state::message::{Clip, Update};
 use island_state::{Command, Event, Mode, Page};
 use island_ui::headless::{agents_sample, Desk, Stage};
-use island_ui::{set_reduced, Feel, Lang, Look, Spring};
+use island_ui::{set_reduced, Feel, Lang, Look, Spring, WINDOW};
 
 const DARK: Look = Look {
     lang: Lang::Zh,
@@ -84,7 +84,7 @@ fn peek_ends_after_a_drag_that_leaves_the_island() {
     s.drag(at, 0.0, -30.0);
     s.settle();
     s.point_to(FAR);
-    s.point_to(point(px(350.0), px(1.0)));
+    s.point_to(point(px(WINDOW.width / 2.0), px(1.0)));
     s.run(1500);
     assert!(!s.island(|i| i.hidden()));
 
@@ -440,7 +440,7 @@ fn days_later_it_still_rests() {
         }
         s.click(at);
         s.settle();
-        s.wheel(point(px(350.0), px(30.0)), 3.0);
+        s.wheel(point(px(WINDOW.width / 2.0), px(30.0)), 3.0);
         s.settle();
         s.keys("escape");
         s.point_to(FAR);
@@ -537,7 +537,7 @@ fn companion_dots_grow_in() {
     for reduced in [false, true] {
         set_reduced(reduced);
         let mut s = Stage::full(DARK, 4.0).unwrap();
-        s.click(point(px(350.0), px(30.0)));
+        s.click(point(px(WINDOW.width / 2.0), px(30.0)));
         s.settle();
         s.keys("escape");
         s.away();

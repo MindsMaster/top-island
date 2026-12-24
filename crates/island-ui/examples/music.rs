@@ -149,9 +149,18 @@ const STATES: [Step; 21] = [
     }),
 ];
 
-const MOTIONS: [Step; 10] = [
+const MOTIONS: [Step; 12] = [
     ("展开", |s| press(s, "pill")),
     ("收回", |s| {
+        s.open(Page::Music);
+        s.keys("escape");
+    }),
+    ("歌词很长时展开", |s| {
+        lyrics(s, &[(0, LONG)]);
+        press(s, "pill");
+    }),
+    ("歌词很长时收回", |s| {
+        lyrics(s, &[(0, LONG)]);
         s.open(Page::Music);
         s.keys("escape");
     }),

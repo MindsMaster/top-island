@@ -31,6 +31,8 @@ pub fn turn(full: &Spring) -> (f32, f32) {
     ((full * 2.0 - 1.0).max(0.0), (1.0 - full * 2.0).max(0.0))
 }
 
+pub const WIDEST: f32 = 800.0;
+
 pub fn cap() -> Div {
     div()
         .flex()

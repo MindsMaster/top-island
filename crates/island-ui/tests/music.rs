@@ -278,11 +278,17 @@ fn cover_flies_from_the_capsule() {
 #[test]
 fn capsule_stops_growing() {
     let mut s = playing(|_| {});
-    let long = "把旧版本存档迁移到新的分块格式并逐个校验损坏的条目";
-    sing(&mut s, &[(0, long)]);
-    assert_eq!(s.bounds("pill").size.width, px(254.0));
+    let line = "把旧版本存档迁移到新的分块格式并逐个校验损坏的条目";
+    sing(&mut s, &[(0, line)]);
+    let wide = s.bounds("pill").size.width;
+    assert!(wide > px(350.0) && wide < px(500.0), "{wide}");
+    sing(&mut s, &[(0, &line.repeat(4))]);
+    assert_eq!(s.bounds("pill").size.width, px(800.0));
     sing(&mut s, &[(0, "好")]);
-    assert!(s.bounds("pill").size.width < px(80.0));
+    assert_eq!(s.bounds("pill").size.width, px(190.0));
+    let (pill, lyric) = (s.bounds("pill"), s.bounds("lyric"));
+    let middle = (pill.left() + px(42.0) + pill.right() - px(16.0)) / 2.0;
+    assert!((lyric.center().x - middle).abs() < px(1.0));
 }
 
 #[test]

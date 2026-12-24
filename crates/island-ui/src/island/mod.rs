@@ -24,7 +24,7 @@ use crate::look::{date_text, hex, icon, time_text, ui_font, Look};
 use crate::morph::{shared, Plate, Pose, Stagehand};
 use crate::motion::{reduced, Fade, Feel, Spring, CLOSE, FULL, HOVER, OPEN, SWAP};
 use crate::outline::{outline, Block, CAP_CORNER, DOCK, DROP};
-use crate::pages::{self, cap, cap_text, CAP, PAGE, SETTLE};
+use crate::pages::{self, cap, cap_text, CAP, PAGE, SETTLE, WIDEST};
 use crate::rim::{rim, Sweep};
 use crate::widgets::{Button, Glyph, IconButton, LongText, Tap};
 use crate::{assets, strings as s, Store};
@@ -36,7 +36,8 @@ mod touch;
 mod views;
 
 pub const WINDOW: Size<f32> = Size {
-    width: 700.0,
+    // 两侧留给投影与回弹
+    width: WIDEST + 80.0,
     height: TOP + DROP + PAGE.1 + 42.0,
 };
 

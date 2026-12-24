@@ -2,7 +2,7 @@ use gpui::{point, px, Pixels, Point};
 use island_state::message::{Clip, Update};
 use island_state::{Command, Event, Mode, Page};
 use island_ui::headless::Stage;
-use island_ui::{Lang, Look};
+use island_ui::{Lang, Look, WINDOW};
 use jiff::SignedDuration;
 
 const DARK: Look = Look {
@@ -213,7 +213,7 @@ fn drag_up_hides_and_edge_brings_back() {
     assert_eq!(hot.interactive, Some(Vec::new()));
 
     s.point_to(FAR);
-    s.point_to(point(px(350.0), px(1.0)));
+    s.point_to(point(px(WINDOW.width / 2.0), px(1.0)));
     s.run(400);
     assert!(s.island(|i| i.hidden()));
     s.run(400);
@@ -245,7 +245,7 @@ fn resting_island_asks_for_no_frames() {
 #[test]
 fn highlight_clears_when_pointer_leaves_first_time() {
     let mut s = opened();
-    let away = point(px(350.0), px(300.0));
+    let away = point(px(WINDOW.width / 2.0), px(300.0));
     s.point_to(away);
     s.settle();
     let first = s.shot().unwrap();
