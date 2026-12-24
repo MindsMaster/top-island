@@ -9,4 +9,7 @@ pub use settings::{
     AgentAccess, AgentsConfig, AppSettings, DiagnosticsToggles, IslandLayout, LangPref,
     MusicConfig, NotificationsConfig, NotificationsPrivacy, WeatherCity,
 };
-pub use weather::{msn_api_key, msn_bundle_url, parse_city_search, IpCityInfo};
+pub use weather::{
+    msn_api_key, msn_bundle_url, parse_open_meteo, parse_photon, rank_cities, CityHit, CityRank,
+    IpCityInfo,
+};

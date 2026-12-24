@@ -1,7 +1,10 @@
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use island_core::{msn_api_key, msn_bundle_url, parse_city_search, IpCityInfo, WeatherCity};
+use island_core::{
+    msn_api_key, msn_bundle_url, parse_open_meteo, parse_photon, rank_cities, CityHit, CityRank,
+    IpCityInfo, WeatherCity,
+};
 use island_state::message::{Lang, WeatherData, WeatherReply};
 use serde_json::Value;
 
@@ -18,10 +21,12 @@ const FALLBACK_CITY: &str = "北京";
 
 const MSN_PAGE_URL: &str = "https://www.msn.com/zh-cn/weather/forecast";
 const MSN_OVERVIEW_URL: &str = "https://api.msn.cn/weatherfalcon/weather/overview";
-const CITY_SEARCH_URL: &str = "https://nominatim.openstreetmap.org/search";
-/// Nominatim 要求 UA 可识别且每秒至多一次
-const CITY_SEARCH_UA: &str = "TopIsland/0.1 (Windows desktop widget)";
+const PHOTON_URL: &str = "https://photon.komoot.io/api/";
+/// 补 Photon 缺的中文外国地名
+const OPEN_METEO_CITY_URL: &str = "https://geocoding-api.open-meteo.com/v1/search";
+/// Photon 公共实例会限流
 const CITY_SEARCH_GAP: Duration = Duration::from_secs(1);
+const CITY_SEARCH_MAX: usize = 8;
 const BROWSER_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 Edg/130.0.0.0";
 
 static MSN_KEY: Mutex<Option<String>> = Mutex::new(None);
@@ -200,21 +205,31 @@ pub fn search_city(query: &str, lang: Lang) -> AppResult<Vec<WeatherCity>> {
         }
         *last = Some(Instant::now());
     }
-    let url = format!(
-        "{CITY_SEARCH_URL}?q={}&format=jsonv2&featureType=settlement&limit=8&accept-language={}",
-        urlencoded(query),
-        code(lang),
-    );
-    let mut resp = agent(TIMEOUT)
-        .get(&url)
-        .header("User-Agent", CITY_SEARCH_UA)
-        .call()
-        .map_err(|e| AppError::new(format!("error.network: {e}")))?;
-    let value: Value = resp
-        .body_mut()
-        .read_json()
-        .map_err(|e| AppError::new(format!("error.network: 响应不是 JSON: {e}")))?;
-    Ok(parse_city_search(&value))
+    let name = urlencoded(query);
+    // Photon 无 zh 传了报 400
+    let (photon_lang, meteo_lang) = match lang {
+        Lang::Zh => ("default", "zh"),
+        Lang::En => ("en", "en"),
+    };
+    let mut found = fetch_json(&format!(
+        "{PHOTON_URL}?q={name}&limit=40&layer=city&layer=district&layer=county&layer=state&lang={photon_lang}"
+    ))
+    .map(|v| parse_photon(&v));
+    let enough = |hits: &Vec<CityHit>| hits.iter().any(|(rank, _)| *rank == CityRank::City);
+    if !found.as_ref().is_ok_and(enough) {
+        let more = fetch_json(&format!(
+            "{OPEN_METEO_CITY_URL}?name={name}&count=10&language={meteo_lang}"
+        ))
+        .map(|v| parse_open_meteo(&v));
+        match (&mut found, more) {
+            (Ok(hits), Ok(more)) => hits.extend(more),
+            (Err(_), Ok(more)) => found = Ok(more),
+            (_, Err(_)) => {}
+        }
+    }
+    let mut cities = rank_cities(found?);
+    cities.truncate(CITY_SEARCH_MAX);
+    Ok(cities)
 }
 
 fn query(lat: f64, lon: f64) -> AppResult<Value> {

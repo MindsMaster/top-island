@@ -162,7 +162,7 @@ impl Default for MusicConfig {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WeatherCity {
-    /// OSM 对象 如 r2769829
+    /// OSM 对象如 r2769829 GeoNames 如 g1816670
     pub id: String,
     pub name: String,
     #[serde(default)]

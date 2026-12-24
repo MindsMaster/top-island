@@ -37,59 +37,113 @@ fn first_variant(s: &str) -> &str {
     s.split([';', '/']).next().unwrap_or(s).trim()
 }
 
-/// Nominatim jsonv2 结果 display_name 由小到大逗号分隔
-pub fn parse_city_search(v: &serde_json::Value) -> Vec<WeatherCity> {
-    let mut out: Vec<WeatherCity> = Vec::new();
-    for hit in v.as_array().into_iter().flatten() {
-        let str_of = |k: &str| hit.get(k).and_then(|x| x.as_str()).unwrap_or("");
-        let coord = |k: &str| str_of(k).parse::<f64>().ok();
-        let (Some(lat), Some(lon)) = (coord("lat"), coord("lon")) else {
+/// OSM 本地名后常附民族文字或外文
+fn local_name(s: &str) -> &str {
+    let s = first_variant(s);
+    if s.starts_with(|c| matches!(c, '\u{4e00}'..='\u{9fff}')) {
+        s.split_whitespace().next().unwrap_or(s)
+    } else {
+        s
+    }
+}
+
+fn admin(name: &str, parts: [&str; 2]) -> String {
+    let mut out: Vec<&str> = Vec::new();
+    for part in parts {
+        if !part.is_empty() && part != name && !out.contains(&part) {
+            out.push(part);
+        }
+    }
+    out.join(" ")
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum CityRank {
+    City,
+    Town,
+    Village,
+}
+
+pub type CityHit = (CityRank, WeatherCity);
+
+/// Photon 的 GeoJSON 坐标经度在前
+pub fn parse_photon(v: &serde_json::Value) -> Vec<CityHit> {
+    let mut out = Vec::new();
+    for hit in v["features"].as_array().into_iter().flatten() {
+        let p = &hit["properties"];
+        let text = |k: &str| local_name(p[k].as_str().unwrap_or(""));
+        let at = &hit["geometry"]["coordinates"];
+        let (Some(lon), Some(lat)) = (at[0].as_f64(), at[1].as_f64()) else {
             continue;
         };
-        let parts: Vec<&str> = str_of("display_name")
-            .split(',')
-            .map(first_variant)
-            .filter(|p| !p.is_empty() && !p.chars().all(|c| c.is_ascii_digit() || c == '-'))
-            .collect();
-        let name = match first_variant(str_of("name")) {
-            "" => parts.first().copied().unwrap_or(""),
-            n => n,
-        };
+        let name = text("name");
         if name.is_empty() {
             continue;
         }
-        let country = if parts.len() > 1 {
-            parts[parts.len() - 1]
-        } else {
-            ""
+        let rank = match text("osm_value") {
+            "city" | "county" | "state" | "region" | "province" | "district" | "municipality"
+            | "borough" => CityRank::City,
+            "town" => CityRank::Town,
+            _ => CityRank::Village,
         };
-        let middle = if parts.len() > 2 {
-            &parts[1..parts.len() - 1]
-        } else {
-            &[][..]
+        let near = match text("city") {
+            "" => text("county"),
+            city => city,
         };
-        let admin = middle
-            .iter()
-            .rev()
-            .take(2)
-            .copied()
-            .collect::<Vec<_>>()
-            .join(" ");
-        if out.iter().any(|c| c.name == name && c.admin == admin) {
-            continue;
-        }
-        out.push(WeatherCity {
-            id: format!(
-                "{}{}",
-                str_of("osm_type").chars().next().unwrap_or('x'),
-                hit.get("osm_id").map(|x| x.to_string()).unwrap_or_default()
-            ),
+        let city = WeatherCity {
+            id: format!("{}{}", text("osm_type").to_lowercase(), p["osm_id"]),
             name: name.into(),
-            admin,
-            country: country.into(),
+            admin: admin(name, [text("state"), near]),
+            country: text("country").into(),
             lat,
             lon,
-        });
+        };
+        out.push((rank, city));
+    }
+    out
+}
+
+/// feature_code 为 GeoNames 编码 PPL 开头是居民点
+pub fn parse_open_meteo(v: &serde_json::Value) -> Vec<CityHit> {
+    let mut out = Vec::new();
+    for hit in v["results"].as_array().into_iter().flatten() {
+        let text = |k: &str| hit[k].as_str().unwrap_or("");
+        let code = text("feature_code");
+        let (Some(lat), Some(lon)) = (hit["latitude"].as_f64(), hit["longitude"].as_f64()) else {
+            continue;
+        };
+        if !code.starts_with("PPL") {
+            continue;
+        }
+        let rank = if matches!(code, "PPLC" | "PPLA" | "PPLA2" | "PPLA3") {
+            CityRank::City
+        } else {
+            CityRank::Village
+        };
+        let name = text("name");
+        let city = WeatherCity {
+            id: format!("g{}", hit["id"]),
+            name: name.into(),
+            admin: admin(name, [text("admin1"), text("admin2")]),
+            country: text("country").into(),
+            lat,
+            lon,
+        };
+        out.push((rank, city));
+    }
+    out
+}
+
+pub fn rank_cities(mut hits: Vec<CityHit>) -> Vec<WeatherCity> {
+    hits.sort_by_key(|(rank, _)| *rank);
+    let mut out: Vec<WeatherCity> = Vec::new();
+    for (_, city) in hits {
+        if out
+            .iter()
+            .all(|c| c.name != city.name || c.admin != city.admin)
+        {
+            out.push(city);
+        }
     }
     out
 }
@@ -98,65 +152,85 @@ pub fn parse_city_search(v: &serde_json::Value) -> Vec<WeatherCity> {
 mod tests {
     use super::*;
 
-    fn hit(name: &str, display: &str, osm_id: u64) -> serde_json::Value {
+    fn hit(id: u64, kind: &str, name: &str, state: &str, near: [&str; 2]) -> serde_json::Value {
         serde_json::json!({
-            "osm_type": "relation", "osm_id": osm_id, "lat": "41.57", "lon": "120.43",
-            "name": name, "display_name": display
+            "properties": {
+                "osm_type": "R", "osm_id": id, "osm_value": kind, "name": name,
+                "state": state, "city": near[0], "county": near[1], "country": "中国"
+            },
+            "geometry": { "coordinates": [120.43, 41.57] }
         })
     }
 
-    #[test]
-    fn city_search_orders_admin_from_large_to_small() {
-        let v = serde_json::json!([hit("朝阳县", "朝阳县, 朝阳市, 辽宁省, 中国", 2769824)]);
-        let c = &parse_city_search(&v)[0];
-        assert_eq!(c.name, "朝阳县");
-        assert_eq!(c.admin, "辽宁省 朝阳市");
-        assert_eq!(c.country, "中国");
-        assert_eq!(c.id, "r2769824");
-        assert_eq!(c.lat, 41.57);
+    fn photon(hits: Vec<serde_json::Value>) -> Vec<WeatherCity> {
+        rank_cities(parse_photon(&serde_json::json!({ "features": hits })))
     }
 
     #[test]
-    fn city_search_takes_first_name_variant_and_drops_postcode() {
-        let v = serde_json::json!([
-            hit("东京都/東京都", "东京都/東京都, 日本", 1),
-            hit(
-                "西雅圖",
-                "西雅圖, King County, 华盛顿州;華盛頓州, 98104, 美国;美國",
-                2
-            ),
-        ]);
-        let r = parse_city_search(&v);
+    fn photon_orders_admin_from_large_to_small() {
+        let c = &photon(vec![hit(
+            2769824,
+            "county",
+            "朝阳县",
+            "辽宁省",
+            ["朝阳市", "双塔区"],
+        )])[0];
         assert_eq!(
-            (
-                r[0].name.as_str(),
-                r[0].admin.as_str(),
-                r[0].country.as_str()
-            ),
-            ("东京都", "", "日本")
+            (c.name.as_str(), c.admin.as_str(), c.country.as_str()),
+            ("朝阳县", "辽宁省 朝阳市", "中国")
         );
-        assert_eq!(
-            (r[1].admin.as_str(), r[1].country.as_str()),
-            ("华盛顿州 King County", "美国")
-        );
+        assert_eq!((c.id.as_str(), c.lat, c.lon), ("r2769824", 41.57, 120.43));
     }
 
     #[test]
-    fn city_search_merges_same_place_listed_twice() {
-        let v = serde_json::json!([
-            hit("朝阳县", "朝阳县, 朝阳市, 辽宁省, 中国", 1),
-            hit("朝阳县", "朝阳县, 朝阳市, 辽宁省, 中国", 2),
-            hit("朝阳区", "朝阳区, 北京市, 中国", 3),
+    fn photon_puts_cities_before_towns_and_villages() {
+        let r = photon(vec![
+            hit(1, "village", "昆山", "四川省", ["成都市", ""]),
+            hit(2, "town", "昆山镇", "安徽省", ["", "无为市"]),
+            hit(3, "city", "昆山市", "江苏省", ["苏州市", ""]),
         ]);
-        let r = parse_city_search(&v);
-        assert_eq!(r.len(), 2);
-        assert_eq!(r[1].admin, "北京市");
+        let names: Vec<_> = r.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["昆山市", "昆山镇", "昆山"]);
     }
 
     #[test]
-    fn city_search_skips_hits_without_coordinates() {
-        let v = serde_json::json!([{ "name": "x", "display_name": "x, 中国" }]);
-        assert!(parse_city_search(&v).is_empty());
+    fn photon_keeps_only_the_chinese_part_of_a_name() {
+        let r = photon(vec![
+            hit(1, "city", "香港 Hong Kong", "香港 Hong Kong", ["", ""]),
+            hit(2, "city", "New York", "New York", ["", ""]),
+        ]);
+        assert_eq!((r[0].name.as_str(), r[0].admin.as_str()), ("香港", ""));
+        assert_eq!(r[1].name, "New York");
+    }
+
+    #[test]
+    fn same_place_listed_twice_is_merged() {
+        let r = photon(vec![
+            hit(1, "city", "恩施市", "湖北省", ["", "恩施市"]),
+            hit(2, "county", "恩施市", "湖北省", ["", ""]),
+        ]);
+        assert_eq!(r.len(), 1);
+    }
+
+    #[test]
+    fn hits_without_coordinates_are_skipped() {
+        let v = serde_json::json!({ "features": [{ "properties": { "name": "x" } }] });
+        assert!(parse_photon(&v).is_empty());
+    }
+
+    #[test]
+    fn open_meteo_keeps_settlements_only() {
+        let place = |id: u64, code: &str| {
+            serde_json::json!({
+                "id": id, "name": "巴黎", "feature_code": code, "latitude": 48.85,
+                "longitude": 2.35, "admin1": "法兰西岛", "country": "法国"
+            })
+        };
+        let v = serde_json::json!({ "results": [place(1, "AIRP"), place(2, "PPLC")] });
+        let r = parse_open_meteo(&v);
+        assert_eq!(r.len(), 1);
+        assert_eq!((r[0].0, r[0].1.id.as_str()), (CityRank::City, "g2"));
+        assert!(parse_open_meteo(&serde_json::json!({})).is_empty());
     }
 
     #[test]
