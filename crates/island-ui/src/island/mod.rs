@@ -445,6 +445,10 @@ impl Island {
         let vivid = read.skin(tone).vivid;
 
         let hidden = self.hidden();
+        if hidden {
+            self.pressed = false;
+            self.drop_drag(cx);
+        }
         let last = self.live().key;
         let feel = match (matches!(last, Key::Page(_)), matches!(key, Key::Page(_))) {
             (false, true) => OPEN,

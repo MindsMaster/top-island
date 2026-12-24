@@ -388,6 +388,25 @@ fn holding_a_control_keeps_the_whole_window_clickable() {
 }
 
 #[test]
+fn hiding_mid_press_lets_go() {
+    for page in [None, Some(Page::Alarm)] {
+        let mut s = stage();
+        let rest = s.hot();
+        if let Some(page) = page {
+            s.open(page);
+        }
+        let at = s.center(if page.is_some() { "ruler" } else { "pill" });
+        s.hold(at);
+        s.change(|i, window, cx| i.set_fullscreen(true, window, cx));
+        s.point_to(point(px(-1.0), px(-1.0)));
+        s.settle();
+        s.change(|i, window, cx| i.set_fullscreen(false, window, cx));
+        s.settle();
+        assert_eq!(s.hot(), rest, "{page:?}");
+    }
+}
+
+#[test]
 fn alert_waits_until_the_panel_closes() {
     let mut s = opened();
     let ready = Event::Update(Update::Ready("0.1.0".into()));
