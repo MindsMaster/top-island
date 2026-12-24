@@ -55,9 +55,11 @@ pub fn monitor_friendly_names() -> HashMap<String, String> {
                 continue;
             }
             let gdi = wide_str(&source.viewGdiDeviceName);
-            let friendly = wide_str(&target.monitorFriendlyDeviceName);
+            // 型号名含非 ASCII 字节时系统给出乱码
+            let friendly = wide_str(&target.monitorFriendlyDeviceName).replace('\u{fffd}', "");
+            let friendly = friendly.trim();
             if !gdi.is_empty() && !friendly.is_empty() {
-                map.insert(gdi, friendly);
+                map.insert(gdi, friendly.to_string());
             }
         }
     }
