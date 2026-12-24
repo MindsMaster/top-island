@@ -33,6 +33,7 @@ fn clearing_the_store_leaves_nothing_behind() {
     let dir = data.join("top-island");
     assert!(dir.join("store.json.bak").exists());
     std::fs::write(dir.join("wechat.key"), b"key").unwrap();
+    std::fs::write(dir.join("store.json.corrupt"), b"secret").unwrap();
     std::fs::create_dir(dir.join("watchdog")).unwrap();
     std::fs::write(dir.join("watchdog/hang-1.dmp"), b"secret").unwrap();
 
