@@ -53,6 +53,7 @@
               "tool": "${tool_name}",
               "detail": "${tool_input.description}",
               "path": "${tool_input.file_path}",
+              "plan": "${tool_input.plan}",
               "question": "${tool_input.questions.0.question}"
             }
           }
@@ -75,6 +76,7 @@
               "tool": "${tool_name}",
               "detail": "${tool_input.description}",
               "path": "${tool_input.file_path}",
+              "plan": "${tool_input.plan}",
               "question": "${tool_input.questions.0.question}"
             }
           }

@@ -238,6 +238,13 @@ fn ask_kind(tool: &str) -> &'static str {
 
 fn detail(args: &Value) -> String {
     let field = |k: &str| args[k].as_str().unwrap_or_default();
+    // 计划是整篇 Markdown
+    let mut plan = field("plan")
+        .lines()
+        .map(|l| l.trim_start_matches(['#', ' ']).trim());
+    if let Some(title) = plan.find(|l| !l.is_empty()) {
+        return clip(title);
+    }
     for key in ["question", "detail", "message"] {
         if !field(key).is_empty() {
             return clip(field(key));
@@ -516,5 +523,31 @@ mod tests {
         let batch = |agent: &str| json!({ "event": "PostToolBatch", "agent": agent });
         assert!(s.on_hook(&batch("a2"), t).frame.is_none());
         assert_eq!(frame(s.on_hook(&batch("a1"), t))["t"], "resume");
+    }
+
+    #[test]
+    fn a_plan_shows_its_first_line() {
+        let hooks = include_str!("../../setup/claude-code/hooks/hooks.json");
+        let hooks: Value = serde_json::from_str(hooks).unwrap();
+        for (event, group) in [("PreToolUse", 1), ("PermissionRequest", 0)] {
+            let sent = json!({
+                "hook_event_name": event,
+                "tool_name": "ExitPlanMode",
+                "tool_input": { "plan": "\n## 重构登录\n\n1. 拆分接口", "planFilePath": "a.md" },
+            });
+            let mut args = hooks["hooks"][event][group]["hooks"][0]["input"].clone();
+            for value in args.as_object_mut().unwrap().values_mut() {
+                let path = value.as_str().unwrap();
+                let path = path.trim_start_matches("${").trim_end_matches('}');
+                let found = sent.pointer(&format!("/{}", path.replace('.', "/")));
+                *value = found.cloned().unwrap_or_else(|| "".into());
+            }
+            let t = Instant::now();
+            let f = frame(Session::new(true, t).on_hook(&args, t));
+            assert_eq!(
+                (&f["ask"], &f["detail"]),
+                (&json!("plan"), &json!("重构登录"))
+            );
+        }
     }
 }

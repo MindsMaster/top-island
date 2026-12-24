@@ -359,7 +359,8 @@ pub fn segments(s: &AgentSession) -> usize {
 
 pub fn focus(s: &AgentSession, lang: Lang) -> &str {
     match (s.phase, stage(s), lang) {
-        (Phase::Waiting, ..) => &s.detail,
+        (Phase::Waiting, ..) if !s.detail.is_empty() => &s.detail,
+        (Phase::Waiting, stage, _) => stage.unwrap_or(&s.tool),
         (Phase::Idle, _, Lang::Zh) => "已完成",
         (Phase::Idle, _, Lang::En) => "Completed",
         (Phase::Working, Some(stage), _) => stage,
@@ -716,6 +717,18 @@ mod tests {
         assert_eq!(focus(&s, Lang::Zh), "cargo test");
         s.phase = Phase::Idle;
         assert_eq!((focus(&s, Lang::Zh), amount(&s)), ("已完成", None));
+    }
+
+    #[test]
+    fn waiting_without_a_reason_shows_the_step_then_the_tool() {
+        let mut s = session(1, Phase::Waiting, 2, 0);
+        s.tool = "WebFetch".into();
+        s.detail = "清理缓存".into();
+        assert_eq!(focus(&s, Lang::Zh), "清理缓存");
+        s.detail.clear();
+        assert_eq!(focus(&s, Lang::Zh), "写测试");
+        s.stages.clear();
+        assert_eq!(focus(&s, Lang::Zh), "WebFetch");
     }
 
     #[test]
