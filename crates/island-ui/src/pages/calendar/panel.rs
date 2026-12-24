@@ -14,6 +14,8 @@ use crate::pages::tasks::mark_later;
 use crate::widgets::{field, InputEvent, List, Scroll, Swap, Tabs, Tap, TextInput, TimeInput};
 use crate::{strings as s, Store};
 
+const NINE: (u32, u32) = (9, 0);
+
 pub struct Panel {
     pub(super) store: Entity<Store>,
     pub(super) today: Date,
@@ -49,7 +51,7 @@ impl Panel {
             fresh: false,
             ticked: Vec::new(),
             input,
-            time: (9, 0),
+            time: NINE,
             all_day: false,
         }
     }
@@ -133,7 +135,8 @@ impl Panel {
         if text.trim().is_empty() {
             return;
         }
-        let (hour, minute) = if self.all_day { (0, 0) } else { self.time };
+        let time = std::mem::replace(&mut self.time, NINE);
+        let (hour, minute) = if self.all_day { (0, 0) } else { time };
         let due = self.month.selected.at(hour as i8, minute as i8, 0, 0);
         let all_day = std::mem::take(&mut self.all_day);
         self.store.update(cx, |store, cx| {

@@ -178,6 +178,11 @@ fn time_takes_wheel_arrows_and_digits() {
     assert_eq!(last(&mut s)["due_time"], "2026-12-23T11:59:00");
     s.settle();
 
+    s.write("默认时间");
+    s.keys("enter");
+    assert_eq!(last(&mut s)["due_time"], "2026-12-23T09:00:00");
+    s.settle();
+
     s.write("b");
     s.run(32);
     tap(&mut s, "hour");
