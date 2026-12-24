@@ -1,13 +1,12 @@
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use island_windows::smtc::{MediaAction, SmtcClient, SmtcSessionInfo};
 
 use super::provider::{Control, ProviderState};
+use super::push::FALLBACK_INTERVAL;
 use crate::clock::now_ms;
-
-/// sessions 是阻塞 WinRT 调用
-const SNAPSHOT_TTL: Duration = Duration::from_millis(900);
 
 pub static SMTC: Smtc = Smtc::new();
 
@@ -15,6 +14,7 @@ pub static SMTC: Smtc = Smtc::new();
 pub struct Smtc {
     client: Mutex<SmtcClient>,
     cache: Mutex<Option<(Instant, Vec<ProviderState>)>>,
+    dirty: AtomicBool,
 }
 
 impl Smtc {
@@ -22,6 +22,7 @@ impl Smtc {
         Self {
             client: Mutex::new(SmtcClient::new()),
             cache: Mutex::new(None),
+            dirty: AtomicBool::new(false),
         }
     }
 
@@ -29,29 +30,31 @@ impl Smtc {
         self.client.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn cached(&self) -> Option<(Instant, Vec<ProviderState>)> {
-        self.cache.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    pub fn invalidate(&self) {
+        self.dirty.store(true, Ordering::Release);
     }
 
     pub fn sessions(&self) -> Vec<ProviderState> {
-        if let Some((at, sessions)) = self.cached() {
-            if at.elapsed() < SNAPSHOT_TTL {
-                return sessions;
+        self.refreshed(|| {
+            // 持锁方可能在阻塞 回旧缓存
+            let sessions = self.client.try_lock().ok()?.sessions();
+            Some(sessions.into_iter().filter_map(state_from).collect())
+        })
+    }
+
+    fn refreshed(&self, read: impl FnOnce() -> Option<Vec<ProviderState>>) -> Vec<ProviderState> {
+        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        let due = cache
+            .as_ref()
+            .is_none_or(|(at, _)| at.elapsed() >= FALLBACK_INTERVAL);
+        // 先清位 读取期间的新事件再置位
+        if self.dirty.swap(false, Ordering::AcqRel) || due {
+            match read() {
+                Some(sessions) => *cache = Some((Instant::now(), sessions)),
+                None => self.invalidate(),
             }
         }
-        // 持锁方可能在阻塞 回旧缓存
-        let Ok(mut client) = self.client.try_lock() else {
-            return self.cached().map(|(_, s)| s).unwrap_or_default();
-        };
-        let sessions: Vec<ProviderState> = client
-            .sessions()
-            .into_iter()
-            .filter_map(state_from)
-            .collect();
-        drop(client);
-        *self.cache.lock().unwrap_or_else(|e| e.into_inner()) =
-            Some((Instant::now(), sessions.clone()));
-        sessions
+        cache.as_ref().map(|(_, s)| s.clone()).unwrap_or_default()
     }
 
     pub fn control(&self, app: &str, action: Control) -> bool {
@@ -95,4 +98,51 @@ fn state_from(info: SmtcSessionInfo) -> Option<ProviderState> {
         seek_supported: info.seek_supported && has_timeline,
         artwork_url: None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn song(title: &str) -> Option<Vec<ProviderState>> {
+        let info = SmtcSessionInfo {
+            title: title.into(),
+            ..Default::default()
+        };
+        Some(state_from(info).into_iter().collect())
+    }
+
+    fn title(smtc: &Smtc, read: impl FnOnce() -> Option<Vec<ProviderState>>) -> String {
+        smtc.refreshed(read)
+            .pop()
+            .map_or(String::new(), |s| s.title)
+    }
+
+    #[test]
+    fn pushes_without_an_smtc_event_reuse_the_last_read() {
+        let smtc = Smtc::new();
+        assert_eq!(title(&smtc, || song("a")), "a");
+        assert_eq!(title(&smtc, || panic!("read again")), "a");
+    }
+
+    #[test]
+    fn an_event_is_read_at_once_even_after_a_busy_client() {
+        let smtc = Smtc::new();
+        assert_eq!(title(&smtc, || song("a")), "a");
+        smtc.invalidate();
+        assert_eq!(title(&smtc, || None), "a");
+        assert_eq!(title(&smtc, || song("b")), "b");
+        assert_eq!(title(&smtc, || panic!("read again")), "b");
+    }
+
+    #[test]
+    fn an_event_during_a_read_is_not_lost() {
+        let smtc = Smtc::new();
+        let read = || {
+            smtc.invalidate();
+            song("a")
+        };
+        assert_eq!(title(&smtc, read), "a");
+        assert_eq!(title(&smtc, || song("b")), "b");
+    }
 }

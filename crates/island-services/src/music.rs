@@ -115,7 +115,10 @@ fn init() {
         shown: Mutex::new(None),
     });
     push::start(&PUSH);
-    island_windows::smtc::start_watch(request_push);
+    island_windows::smtc::start_watch(|| {
+        SMTC.invalidate();
+        request_push();
+    });
 }
 
 pub fn integrations() -> Vec<message::Integration> {
@@ -301,6 +304,8 @@ fn route(action: Control) {
         }
     }
     SMTC.control(&app, action);
+    // 控制期间的事件读不到会话
+    request_push();
 }
 
 #[cfg(test)]

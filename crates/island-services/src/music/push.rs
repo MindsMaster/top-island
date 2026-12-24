@@ -6,7 +6,7 @@ use crate::event::{self, Event};
 use crate::watchdog::{self, Heartbeat};
 
 /// 事件漏发时的兜底重算 未变不推
-const FALLBACK_INTERVAL: Duration = Duration::from_secs(2);
+pub const FALLBACK_INTERVAL: Duration = Duration::from_secs(2);
 
 #[derive(Debug)]
 pub struct PushSignal {
