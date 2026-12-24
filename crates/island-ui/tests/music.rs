@@ -142,6 +142,26 @@ fn closing_mid_drag_gives_the_place_back() {
 }
 
 #[test]
+fn losing_seek_mid_drag_gives_the_place_back() {
+    let mut s = opened(|_| {});
+    let at = s.center("progress");
+    s.hold(at);
+    s.settle();
+    let mut song = state(&mut s);
+    song.seek_supported = false;
+    send(&mut s, Event::Music(song.clone()));
+    assert!(position(&mut s) < 30_000);
+    s.release(at);
+    song.seek_supported = true;
+    send(&mut s, Event::Music(song));
+    s.point_to(point(px(400.0), px(100.0)));
+    s.release(at);
+    s.settle();
+    assert!(position(&mut s) < 30_000);
+    assert!(s.sent().is_empty());
+}
+
+#[test]
 fn bar_is_read_only_without_seeking() {
     let mut s = opened(|m| m.seek_supported = false);
     press(&mut s, "progress");

@@ -66,6 +66,7 @@ impl RenderOnce for Slider {
         });
         let live = self.act.is_some();
         let (at, thick, focus, held) = state.update(cx, |state, cx| {
+            state.held.set(live && state.held.get());
             if !state.held.get() {
                 state.at = self.value;
             }

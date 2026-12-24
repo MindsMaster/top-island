@@ -86,7 +86,16 @@ impl Tint {
 
 impl Panel {
     pub fn new(store: Entity<Store>, _: &mut Window, cx: &mut Context<Self>) -> Self {
-        cx.observe(&store, |_, _, cx| cx.notify()).detach();
+        cx.observe(&store, |_, store, cx| {
+            let music = &store.read(cx).model.music;
+            if music.scrubbing() && !music.seekable() {
+                store.update(cx, |store, cx| {
+                    store.act(cx, |model, _, _| model.music.drop_scrub());
+                });
+            }
+            cx.notify();
+        })
+        .detach();
         // 拖到一半被收起
         cx.on_release(|this, cx| {
             this.store.update(cx, |store, cx| {
