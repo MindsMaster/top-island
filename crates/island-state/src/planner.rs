@@ -605,7 +605,7 @@ fn restore<T: Entry>(list: &mut Vec<T>, c: &Change<T>) -> bool {
             };
             let (before, after) = (fields(before), fields(after));
             let mut now = fields(&list[i]);
-            let mut restored = false;
+            let mut restored = before == after;
             for key in after.keys().filter(|k| before.get(*k) != after.get(*k)) {
                 if now.get(key) == after.get(key) {
                     match before.get(key) {
@@ -949,6 +949,15 @@ mod tests {
         let (edits, _) = edit(&mut data, &args, &now()).unwrap();
         revert(&mut data, &edits[0]);
         assert_eq!(data, before);
+    }
+
+    #[test]
+    fn undoing_an_edit_that_changed_nothing_succeeds() {
+        let mut data = base();
+        let args = json!({ "todos": [{ "id": "t2", "done": true }] });
+        let (edits, _) = edit(&mut data, &args, &now()).unwrap();
+        assert!(revert(&mut data, &edits[0]));
+        assert_eq!(data, base());
     }
 
     #[test]
