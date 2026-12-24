@@ -26,19 +26,10 @@ pub fn write(text: &str) -> AppResult<()> {
 }
 
 pub fn forget(text: &str) -> AppResult<()> {
-    if snapshot().is_some_and(|clip| holds(&clip, text)) {
+    if snapshot().is_some_and(|clip| clip.holds(text)) {
         return write("");
     }
     Ok(())
-}
-
-/// 图片和多个文件无从比对
-fn holds(clip: &Clip, text: &str) -> bool {
-    match clip {
-        Clip::Text(whole) => whole == text,
-        Clip::Files(paths) => matches!(&paths[..], [path] if path == text),
-        Clip::Image => false,
-    }
 }
 
 pub fn changed() {
@@ -99,16 +90,6 @@ fn is_secret() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn only_the_very_same_entry_is_taken_off() {
-        let files = |paths: &[&str]| Clip::Files(paths.iter().map(|p| (*p).into()).collect());
-        assert!(holds(&Clip::Text("a".into()), "a"));
-        assert!(!holds(&Clip::Text("a ".into()), "a"));
-        assert!(holds(&files(&[r"C:\a"]), r"C:\a"));
-        assert!(!holds(&files(&[r"C:\a", r"C:\b"]), r"C:\a"));
-        assert!(!holds(&Clip::Image, "[图片]"));
-    }
 
     #[test]
     fn text_over_the_limit_is_left_out() {

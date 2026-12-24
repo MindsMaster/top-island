@@ -11,6 +11,17 @@ const MAX_ITEMS: usize = 100;
 /// 复制图片时代替正文
 const PICTURE: [&str; 2] = ["[图片]", "[Image]"];
 
+impl Clip {
+    /// 重启重读时会再记下这一条
+    pub fn holds(&self, text: &str) -> bool {
+        match self {
+            Self::Text(whole) => whole == text,
+            Self::Files(paths) => paths.iter().any(|path| path == text),
+            Self::Image => PICTURE.contains(&text),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
@@ -604,6 +615,19 @@ mod tests {
         );
         c.search = "HTTPS".into();
         assert_eq!(ids(&c), ["mfx1abcq2"]);
+    }
+
+    #[test]
+    fn a_clip_holds_what_reading_it_would_record() {
+        let files = Clip::Files(vec![r"C:\a".into(), r"C:\b".into()]);
+        assert!(files.holds(r"C:\b") && !files.holds(r"C:\c"));
+        assert!(Clip::Text("a".into()).holds("a") && !Clip::Text("a ".into()).holds("a"));
+        for lang in [Lang::Zh, Lang::En] {
+            let mut c = Clipboard::default();
+            c.take(Clip::Image, lang, NOW, &mut Vec::new());
+            assert!(Clip::Image.holds(&c.history[0].text));
+        }
+        assert!(!Clip::Image.holds("a"));
     }
 
     #[test]
