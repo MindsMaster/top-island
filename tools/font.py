@@ -8,6 +8,7 @@ from pathlib import Path
 
 from fontTools import subset
 from fontTools.ttLib import TTFont
+from fontTools.ttLib.removeOverlaps import removeOverlaps
 from fontTools.varLib import instancer
 
 FONT, TABLE = sys.argv[1:]
@@ -34,6 +35,8 @@ for name, weight in WEIGHTS.items():
     subsetter = subset.Subsetter(options)
     subsetter.populate(unicodes=chars)
     subsetter.subset(font)
+    # DirectWrite 会漏画重叠的笔画
+    removeOverlaps(font)
     font["OS/2"].usWeightClass = weight
     # 各字重都是自己小族里的常规体
     font["OS/2"].fsSelection |= 0x40
