@@ -212,6 +212,26 @@ fn reduced_motion_changes_content_in_place() {
 }
 
 #[test]
+fn reduced_motion_keeps_the_time_in_every_frame() {
+    set_reduced(true);
+    let mut s = stage();
+    let at = s.center("pill");
+    let first = s.bounds("time");
+    let full = ink(&mut s, first);
+    let mut seen = Vec::new();
+    for to in [at, FAR] {
+        s.point_to(to);
+        for _ in 0..40 {
+            s.run(16);
+            let time = s.bounds("time");
+            seen.push(ink(&mut s, time));
+        }
+    }
+    set_reduced(false);
+    assert!(seen.iter().all(|n| n * 2 > full), "{full} {seen:?}");
+}
+
+#[test]
 fn alert_buttons_wait_a_moment_after_appearing() {
     for hidden in [false, true] {
         for (wait, taken) in [(48, false), (220, true)] {

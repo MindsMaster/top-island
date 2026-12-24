@@ -94,6 +94,7 @@ struct Scope {
     layer: u64,
     live: bool,
     rise: f32,
+    rising: bool,
     left: f32,
     floats: Floats,
 }
@@ -243,7 +244,7 @@ impl Shared {
             at[2] = end[2] + track.wide * left;
         }
         track.seen = at;
-        let rising = track.kept && scope.rise > 0.0;
+        let rising = track.kept && scope.rising;
         if track.gap.iter().all(Spring::settled) && !rising {
             return None;
         }
@@ -489,6 +490,7 @@ impl Element for Plate {
             layer: self.layer,
             live: self.live,
             rise: low,
+            rising: self.shown < 1.0,
             left: self.left,
             floats: Rc::clone(&floats),
         };
