@@ -292,6 +292,31 @@ fn capsule_stops_growing() {
 }
 
 #[test]
+fn hover_bar_is_not_stretched_by_the_lyric() {
+    let mut s = playing(|_| {});
+    let line = "把旧版本存档迁移到新的分块格式并逐个校验损坏的条目";
+    sing(&mut s, &[(0, &line.repeat(4))]);
+    let long = s.bounds("pill");
+    s.point_to(long.center());
+    s.settle();
+    assert_eq!(s.island(|i| i.mode()), Mode::Quick);
+    let wide = s.bounds("pill").size.width;
+    assert!(wide < px(340.0), "{wide}");
+    for t in [0.02, 0.2, 0.35, 0.65, 0.8] {
+        s.away();
+        s.settle();
+        let at = point(long.left() + long.size.width * t, long.center().y);
+        s.point_to(at);
+        s.settle();
+        assert_eq!(s.island(|i| i.mode()), Mode::Quick, "{t}");
+        assert!(s.bounds("pill").contains(&at), "{t}");
+        for name in ["settings", "quit"] {
+            assert!(!s.bounds(name).contains(&at), "{t} 压着 {name}");
+        }
+    }
+}
+
+#[test]
 fn rests_between_seconds() {
     let mut s = opened(|_| {});
     s.run(320);
