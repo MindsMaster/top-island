@@ -579,3 +579,20 @@ fn hover_bar_comes_back_after_an_alert() {
         assert_eq!(s.island(|i| i.hidden()), full);
     }
 }
+
+#[test]
+fn hover_buttons_work_through_a_nudge() {
+    let mut s = stage();
+    let mut one = agents_sample::work();
+    give(&mut s, Event::AgentSessions(vec![one.clone()]));
+    let at = s.center("pill");
+    s.point_to(at);
+    s.settle();
+    one.phase = island_agents::hub::Phase::Idle;
+    give(&mut s, Event::AgentSessions(vec![one]));
+    s.run(32);
+    assert!(s.island(|i| i.moving()));
+    let gear = s.center("settings");
+    s.click(gear);
+    assert!(s.sent().contains(&Command::OpenSettings(None)));
+}

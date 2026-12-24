@@ -357,3 +357,21 @@ fn tab_walks_past_the_visible_rows() {
     s.settle();
     assert_eq!(opened(&mut s), ["open-1004"]);
 }
+
+#[test]
+fn close_never_opens_the_app_while_a_new_message_widens_it() {
+    let mut s = full();
+    come(&mut s, vec![item(1, "林然", "好")]);
+    s.settle();
+    let at = s.center("pill");
+    s.point_to(at);
+    s.settle();
+    s.sent();
+    come(&mut s, vec![item(2, "林然", "好的")]);
+    s.run(32);
+    assert!(s.island(|i| i.moving()));
+    let close = s.center("close");
+    s.click(close);
+    assert!(!popped(&mut s));
+    assert_eq!(opened(&mut s), [""; 0]);
+}

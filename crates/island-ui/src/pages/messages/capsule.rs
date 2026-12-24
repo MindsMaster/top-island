@@ -169,7 +169,6 @@ impl Render for Capsule {
         let face = words.face.clone();
         let close = self.close.value() / FULL;
         let room = if self.quick { ENDS } else { 0.0 };
-        let live = self.quick && self.store.read(cx).still;
 
         cap()
             .relative()
@@ -215,15 +214,11 @@ impl Render for Capsule {
                         .top(px(4.0))
                         .right(px(room - ENDS + 4.0))
                         .opacity(close)
-                        .child(if live {
-                            button.on_click(move |_, _, cx| {
-                                store.update(cx, |s, cx| {
-                                    s.act(cx, |model, _, _| model.notices.close_popup());
-                                });
-                            })
-                        } else {
-                            button
-                        }),
+                        .child(button.on_click(move |_, _, cx| {
+                            store.update(cx, |s, cx| {
+                                s.act(cx, |model, _, _| model.notices.close_popup());
+                            });
+                        })),
                 )
             })
     }

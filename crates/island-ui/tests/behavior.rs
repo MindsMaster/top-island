@@ -61,7 +61,7 @@ fn hover_buttons_ignore_clicks_until_settled() {
 
     s.click(quit);
     s.settle();
-    assert!(!left(&mut s));
+    assert!(!left(&mut s) && s.find("confirm").is_none());
 }
 
 #[test]

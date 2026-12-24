@@ -24,7 +24,7 @@ use crate::look::{date_text, hex, icon, time_text, ui_font, Look};
 use crate::morph::{shared, Plate, Pose, Stagehand};
 use crate::motion::{reduced, Fade, Feel, Spring, CLOSE, FULL, HOVER, OPEN, SWAP};
 use crate::outline::{outline, Block, CAP_CORNER, DOCK, DROP};
-use crate::pages::{self, cap, cap_text, CAP, PAGE, SETTLE, WIDEST};
+use crate::pages::{self, cap, cap_text, CAP, PAGE, WIDEST};
 use crate::rim::{rim, Sweep};
 use crate::widgets::{Button, Glyph, IconButton, LongText, Tap};
 use crate::{assets, strings as s, Store};
@@ -90,6 +90,7 @@ struct Layer {
     key: Key,
     /// 时钟 悬停条 提示条由岛自己画
     view: Option<AnyView>,
+    came: Instant,
     x: Spring,
     shown: Fade,
     leaving: Option<Fade>,
@@ -131,7 +132,6 @@ pub struct Island {
     before: f32,
     alert: Option<Alert>,
     alerted: bool,
-    raised: Instant,
     /// 停下后还要淡出
     ringing: String,
     nudged: Option<Nudge>,
@@ -189,6 +189,7 @@ impl Island {
                 id: 0,
                 key: Key::Clock,
                 view: None,
+                came: now,
                 x: at(0.0),
                 shown: Fade::new(now, 0, 1),
                 leaving: None,
@@ -205,7 +206,6 @@ impl Island {
             before: REST,
             alert: None,
             alerted: false,
-            raised: now,
             ringing: String::new(),
             nudged: None,
             sweep: None,
@@ -266,11 +266,6 @@ impl Island {
     pub fn moving(&self) -> bool {
         let springs = [&self.width, &self.height, &self.drop, &self.swipe];
         springs.iter().any(|s| !s.settled())
-    }
-
-    fn settled(&self, cx: &App) -> bool {
-        let now = cx.background_executor().now();
-        now.saturating_duration_since(self.raised) >= SETTLE
     }
 
     pub fn set_fullscreen(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -402,9 +397,6 @@ impl Island {
         if let Some(ringing) = &model.alarms.ringing {
             self.ringing = ringing.text(read.lang());
         }
-        if alert.is_some() && (!self.alerted || alert != self.alert) {
-            self.raised = now;
-        }
         if alert.is_some() != self.alerted {
             self.alerted = alert.is_some();
             if self.alerted {
@@ -416,8 +408,11 @@ impl Island {
                 return self.sync(window, cx);
             }
         }
-        if alert.is_some() {
+        if alert.is_some() && alert != self.alert {
             self.alert = alert;
+            if let Some(live) = self.layers.last_mut() {
+                live.came = now;
+            }
         }
 
         let owner = model.owner(ms);
@@ -554,6 +549,7 @@ impl Island {
             id: self.count,
             key,
             view,
+            came: now,
             x,
             shown: Fade::new(now, delay, 160),
             leaving: None,

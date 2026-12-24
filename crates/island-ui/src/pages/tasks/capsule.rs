@@ -1,3 +1,5 @@
+use std::time::Instant;
+
 use gpui::prelude::*;
 use gpui::{div, px, Context, Div, ElementId, Entity, FontWeight, Window};
 use island_state::tasks::Task;
@@ -5,7 +7,7 @@ use island_state::tasks::Task;
 use super::mark_later;
 use crate::look::Look;
 use crate::motion::{Spring, FULL, HOVER};
-use crate::pages::cap;
+use crate::pages::{cap, settled};
 use crate::widgets::{LongText, Tick};
 use crate::{strings as s, Store};
 
@@ -15,6 +17,7 @@ pub struct Capsule {
     store: Entity<Store>,
     /// 提醒撤下后留着 离场时还要画
     task: Option<Task>,
+    came: Instant,
     /// 上一条和它的勾
     last: Option<(Task, bool)>,
     turn: Spring,
@@ -29,6 +32,7 @@ impl Capsule {
         Self {
             task: store.read(cx).model.tasks.reminder().cloned(),
             store,
+            came: now,
             last: None,
             turn: Spring::at(FULL, now),
             ticked: false,
@@ -43,6 +47,7 @@ impl Capsule {
         let last = self.task.replace(next.clone());
         if let Some(last) = last.filter(|last| last.id != next.id) {
             let now = cx.background_executor().now();
+            self.came = now;
             self.last = Some((last, self.ticked));
             self.turn.place(0.0, now);
             self.turn.aim(FULL, HOVER, now);
@@ -98,7 +103,7 @@ impl Render for Capsule {
             window.request_animation_frame();
         }
         let t = self.turn.value() / FULL;
-        let still = self.store.read(cx).still;
+        let live = settled(self.came, window, cx);
         let last = self.last.as_ref().map(|(task, on)| {
             div().absolute().inset_0().flex().child(
                 self.line(task, *on, false, cx)
@@ -109,7 +114,7 @@ impl Render for Capsule {
             )
         });
         let task = self.task.as_ref().map(|task| {
-            self.line(task, self.ticked, still, cx)
+            self.line(task, self.ticked, live, cx)
                 .relative()
                 .top(px(ROLL * (1.0 - t)))
                 .opacity(t)

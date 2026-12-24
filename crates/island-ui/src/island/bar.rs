@@ -16,13 +16,18 @@ impl Island {
         ))
     }
 
-    pub(super) fn render_status(&self, look: Look, cx: &mut Context<Self>) -> Div {
+    pub(super) fn render_status(
+        &self,
+        came: Instant,
+        look: Look,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let c = look.palette();
         let lang = look.lang;
         let store = self.store.read(cx);
         let (now, model) = (store.now(cx), &store.model);
         let ready = model.update_ready();
-        let still = !self.moving();
         if let Some(width) = self.asking {
             return cap()
                 .min_w(px(width))
@@ -64,8 +69,8 @@ impl Island {
         let power = IconButton::new("quit", "power", s::quit(lang))
             .size(32.0, 18.0)
             .ink(c.ink_2);
-        // 停稳前按钮不接点击 仍算点胶囊
-        let (gear, power) = if still {
+        // 刚出现时不接点击 仍算点胶囊
+        let (gear, power) = if pages::settled(came, window, cx) {
             (
                 gear.on_click(cx.listener(|this, _, window, cx| this.settings(window, cx))),
                 power.on_click(cx.listener(|this, _, window, cx| {
@@ -111,16 +116,18 @@ impl Island {
             )
     }
 
-    pub(super) fn render_alert(&self, look: Look, window: &Window, cx: &mut Context<Self>) -> Div {
+    pub(super) fn render_alert(
+        &self,
+        came: Instant,
+        look: Look,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let lang = look.lang;
         let Some(alert) = &self.alert else {
             return cap();
         };
-        let settled = self.settled(cx);
-        if !settled {
-            window.request_animation_frame();
-        }
-        let live = self.alerted && settled;
+        let live = self.alerted && pages::settled(came, window, cx);
         let act = |id: &'static str, label: &'static str| Button::new(id, label).px(px(12.0));
         let run = |then: fn(
             &mut island_state::Model,

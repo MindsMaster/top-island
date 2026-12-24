@@ -1,7 +1,7 @@
 use std::time::Instant;
 
 use gpui::prelude::*;
-use gpui::{div, px, AnyElement, App, Context, Entity, FontWeight, SharedString, Window};
+use gpui::{div, px, AnyElement, Context, Entity, FontWeight, SharedString, Window};
 use island_agents::hub::Phase;
 use island_agents::AgentSession;
 use island_state::agents::{self, Capsule as Show, Cue};
@@ -15,7 +15,7 @@ use super::turn::Turn;
 use crate::look::{icon, Look};
 use crate::morph::{face, shared, Pose};
 use crate::motion::Fade;
-use crate::pages::{cap, cap_text, SETTLE};
+use crate::pages::{cap, cap_text, settled};
 use crate::widgets::{Button, LongText};
 use crate::{strings as s, Store};
 
@@ -50,15 +50,10 @@ impl Capsule {
         }
     }
 
-    fn settled(&self, cx: &App) -> bool {
-        let now = cx.background_executor().now();
-        now.saturating_duration_since(self.came) >= SETTLE
-    }
-
     fn draw(&mut self, what: &What, window: &Window, cx: &Context<Self>) -> AnyElement {
         match what {
             What::Linked(name) => self.linked(name, cx),
-            What::Edit(cue) => self.edit(cue, cx),
+            What::Edit(cue) => self.edit(cue, window, cx),
             What::Session(one) => self.session(one, window, cx),
         }
     }
@@ -72,7 +67,7 @@ impl Capsule {
             .into_any_element()
     }
 
-    fn edit(&self, cue: &Cue, cx: &Context<Self>) -> AnyElement {
+    fn edit(&self, cue: &Cue, window: &Window, cx: &Context<Self>) -> AnyElement {
         let look = Look::get(cx);
         let (c, lang) = (look.palette(), look.lang);
         let store = self.store.read(cx);
@@ -109,7 +104,7 @@ impl Capsule {
         }
         let undo = Button::new("undo", s::agents_undo(lang)).px(px(12.0));
         // 刚冒出来时不接点击 仍算点胶囊
-        let undo = if self.settled(cx) {
+        let undo = if settled(self.came, window, cx) {
             undo.on_click(cx.listener(|this, _, _, cx| {
                 this.store.update(cx, |store, cx| {
                     store.act(cx, |model, now, out| {
@@ -228,9 +223,6 @@ impl Render for Capsule {
             };
         }
         self.old.take_if(|(_, fade)| fade.linear(now) >= 1.0);
-        if !self.settled(cx) {
-            window.request_animation_frame();
-        }
         let t = self.old.as_ref().map_or(1.0, |(_, f)| f.progress(now));
         if self.old.is_some() {
             window.request_animation_frame();

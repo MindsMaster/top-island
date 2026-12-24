@@ -80,8 +80,12 @@ impl Island {
             (Key::Capsule(owner), Some(view)) => {
                 self.companions(div().flex().child(view.clone()), Some(owner), cx)
             }
-            (Key::Status, _) => self.render_status(look, cx).into_any_element(),
-            (Key::Alert, _) => self.render_alert(look, window, cx).into_any_element(),
+            (Key::Status, _) => self
+                .render_status(layer.came, look, window, cx)
+                .into_any_element(),
+            (Key::Alert, _) => self
+                .render_alert(layer.came, look, window, cx)
+                .into_any_element(),
             _ => self.companions(self.render_clock(cx), None, cx),
         }
     }
@@ -138,11 +142,7 @@ impl Render for Island {
         let look = Look::get(cx);
         let c = look.palette();
         let by = self.drag.as_ref().map_or(Point::default(), |d| d.by);
-        let still = !self.moving();
-        let peek = self.store.update(cx, |store, _| {
-            store.still = still;
-            store.model.settings.island.hidden_peek as f32
-        });
+        let peek = self.store.read(cx).model.settings.island.hidden_peek as f32;
         let (width, height) = (self.width.value(), self.height.value());
         let drop = self.drop.value() + by.y;
         let o = outline(width, height, drop);

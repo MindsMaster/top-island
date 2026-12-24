@@ -46,8 +46,6 @@ pub struct Store {
     pub cover: Option<Cover>,
     /// 停播后封面留到淡完
     parting: Option<Task<()>>,
-    /// 停稳后胶囊里的按钮才接点击
-    pub still: bool,
     clock: Clock,
     /// 系统是否浅色
     light: bool,
@@ -82,7 +80,6 @@ impl Store {
             model,
             cover: None,
             parting: None,
-            still: true,
             clock,
             light,
             avatars: HashMap::new(),

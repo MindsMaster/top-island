@@ -1,7 +1,7 @@
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
-use gpui::{div, px, Div, FontWeight, SharedString};
+use gpui::{div, px, App, Div, FontWeight, SharedString, Window};
 use island_state::notices::{ago, Ago};
 use island_state::Lang;
 use jiff::ZonedDateTime;
@@ -22,8 +22,17 @@ pub const PAGE: (f32, f32) = (480.0, 208.0);
 pub const PAD: f32 = 12.0;
 pub const BODY: (f32, f32) = (PAGE.0 - PAD * 2.0, PAGE.1 - PAD * 2.0);
 pub const CAP: f32 = 40.0;
-/// 按钮出现这么久才接点击
-pub const SETTLE: Duration = Duration::from_millis(200);
+/// 内容出现这么久才接点击
+const SETTLE: Duration = Duration::from_millis(200);
+
+pub fn settled(came: Instant, window: &Window, cx: &App) -> bool {
+    let now = cx.background_executor().now();
+    let done = now.saturating_duration_since(came) >= SETTLE;
+    if !done {
+        window.request_animation_frame();
+    }
+    done
+}
 
 /// 依次为内容与空白页的不透明度
 pub fn turn(full: &Spring) -> (f32, f32) {
