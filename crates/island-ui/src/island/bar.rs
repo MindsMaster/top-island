@@ -184,7 +184,7 @@ impl Island {
             } else {
                 icon(name, 16.0, look.palette().ink_1).into_any_element()
             })
-            .child(cap_text().child(text))
+            .child(cap_text().child(LongText::new("alert", text).play(self.hovered)))
             .children(second)
             .children(first.map(Button::solid))
     }

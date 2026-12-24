@@ -469,6 +469,24 @@ fn flying_text_uses_few_sizes() {
 }
 
 #[test]
+fn a_long_alert_reads_out_under_the_pointer() {
+    let mut s = stage();
+    let link = "https://example.com/a/very/long/path/that/never/fits/in/the/bar";
+    give(&mut s, Event::Clipboard(Clip::Text(link.into())));
+    s.run(1500);
+    let at = s.center("pill");
+    let words = |s: &mut Stage| -> Vec<_> {
+        let shot = s.shot().unwrap();
+        (230..420).map(|x| *shot.get_pixel(x, 30)).collect()
+    };
+    s.point_to(at);
+    s.run(350);
+    let rest = words(&mut s);
+    s.run(1500);
+    assert!(words(&mut s) != rest);
+}
+
+#[test]
 fn companion_dots_grow_in() {
     for reduced in [false, true] {
         set_reduced(reduced);

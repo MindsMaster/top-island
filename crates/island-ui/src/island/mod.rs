@@ -26,7 +26,7 @@ use crate::motion::{reduced, Fade, Feel, Spring, CLOSE, FULL, HOVER, OPEN, SWAP}
 use crate::outline::{outline, Block, CAP_CORNER, DOCK, DROP};
 use crate::pages::{self, cap, cap_text, CAP, PAGE, SETTLE};
 use crate::rim::{rim, Sweep};
-use crate::widgets::{Button, Glyph, IconButton, Tap};
+use crate::widgets::{Button, Glyph, IconButton, LongText, Tap};
 use crate::{assets, strings as s, Store};
 
 mod bar;
