@@ -90,7 +90,6 @@ LangString deleteData ${LANG_SIMPCHINESE} "是否同时删除用户数据（设�
 LangString dontUninstall ${LANG_SIMPCHINESE} "请勿卸载"
 LangString failedToKillApp ${LANG_SIMPCHINESE} "无法终止 ${PRODUCTNAME}。请关闭后再试。"
 LangString newerVersionInstalled ${LANG_SIMPCHINESE} "有一个更新版本的 ${PRODUCTNAME} 已经安装了！不推荐你安装旧的版本。如果你真的想要安装这个旧的版本，推荐先卸载当前版本。选择你想要执行的操作后点击下一步以继续。"
-LangString olderOrUnknownVersionInstalled ${LANG_SIMPCHINESE} "系统中已存在 ${PRODUCTNAME} $R4。推荐先卸载当前版本后再进行安装。选择你想要执行的操作后点击下一步以继续。"
 LangString unableToUninstall ${LANG_SIMPCHINESE} "无法卸载！"
 LangString uninstallApp ${LANG_SIMPCHINESE} "卸载 ${PRODUCTNAME}"
 LangString uninstallBeforeInstalling ${LANG_SIMPCHINESE} "安装前卸载"
@@ -108,7 +107,6 @@ LangString deleteData ${LANG_ENGLISH} "Also delete user data (settings, tasks, c
 LangString dontUninstall ${LANG_ENGLISH} "Do not uninstall"
 LangString failedToKillApp ${LANG_ENGLISH} "Failed to kill ${PRODUCTNAME}. Please close it first then try again"
 LangString newerVersionInstalled ${LANG_ENGLISH} "A newer version of ${PRODUCTNAME} is already installed! It is not recommended that you install an older version. If you really want to install this older version, it's better to uninstall the current version first. Select the operation you want to perform and click Next to continue."
-LangString olderOrUnknownVersionInstalled ${LANG_ENGLISH} "${PRODUCTNAME} $R4 is installed on your system. It's recommended that you uninstall the current version before installing. Select the operation you want to perform and click Next to continue."
 LangString unableToUninstall ${LANG_ENGLISH} "Unable to uninstall!"
 LangString uninstallApp ${LANG_ENGLISH} "Uninstall ${PRODUCTNAME}"
 LangString uninstallBeforeInstalling ${LANG_ENGLISH} "Uninstall before installing"
@@ -202,10 +200,8 @@ Function PageReinstall
     StrCpy $R3 "$(uninstallApp)"
     !insertmacro MUI_HEADER_TEXT "$(alreadyInstalled)" "$(chooseMaintenanceOption)"
   ${ElseIf} $R0 = 1
-    StrCpy $R1 "$(olderOrUnknownVersionInstalled)"
-    StrCpy $R2 "$(uninstallBeforeInstalling)"
-    StrCpy $R3 "$(dontUninstall)"
-    !insertmacro MUI_HEADER_TEXT "$(alreadyInstalled)" "$(chooseHowToInstall)"
+    ; 0.0.4 的卸载程序默认删用户数据
+    Abort
   ${Else}
     StrCpy $R1 "$(newerVersionInstalled)"
     StrCpy $R2 "$(uninstallBeforeInstalling)"
@@ -414,7 +410,7 @@ Section Uninstall
   ${IfNot} ${Silent}
   ${AndIf} $PassiveMode <> 1
   ${AndIf} $UpdateMode <> 1
-    MessageBox MB_YESNO|MB_ICONQUESTION "$(deleteData)" IDNO skipData
+    MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 "$(deleteData)" IDNO skipData
       DeleteRegKey HKCU "${MANUPRODUCTKEY}"
       DeleteRegKey /ifempty HKCU "${MANUKEY}"
       RMDir /r "$APPDATA\top-island"
