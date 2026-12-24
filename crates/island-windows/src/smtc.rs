@@ -279,14 +279,8 @@ fn info_of(app: String, session: &Session) -> Result<SmtcSessionInfo> {
                     .unwrap_or(0);
                 duration_ms = end_ms;
                 if playing {
-                    let elapsed = timeline
-                        .LastUpdatedTime()
-                        .map(|t| (now_1601_100ns() - t.UniversalTime) / 10_000)
-                        .unwrap_or(i64::MAX);
-                    // 播放中 Position 冻结 按 LastUpdatedTime 墙钟补偿
-                    if (0..30_000).contains(&elapsed) {
-                        position_ms = (position_ms + elapsed).min(duration_ms);
-                    }
+                    let updated = timeline.LastUpdatedTime().map_or(0, |t| t.UniversalTime);
+                    position_ms = advance(position_ms, duration_ms, updated, now_1601_100ns());
                 }
             }
         }
@@ -316,6 +310,15 @@ fn info_of(app: String, session: &Session) -> Result<SmtcSessionInfo> {
         duration_ms,
         seek_supported,
     })
+}
+
+/// LastUpdatedTime 未设置时为 0
+fn advance(position_ms: i64, duration_ms: i64, updated_100ns: i64, now_100ns: i64) -> i64 {
+    if updated_100ns <= 0 {
+        return position_ms;
+    }
+    let elapsed_ms = (now_100ns - updated_100ns).max(0) / 10_000;
+    (position_ms + elapsed_ms).min(duration_ms)
 }
 
 fn thumbnail_of(session: &Session) -> Result<Option<Vec<u8>>> {
@@ -639,5 +642,29 @@ fn watch_loop(on_change: impl Fn()) {
             eprintln!("[smtc] 重挂会话事件失败: {e}");
         }
         on_change();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NOW: i64 = 134_000_000_000_000_000;
+
+    fn played(seconds: i64) -> i64 {
+        advance(10_000, 240_000, NOW - seconds * 10_000_000, NOW)
+    }
+
+    #[test]
+    fn position_keeps_advancing_until_the_track_ends() {
+        assert_eq!(played(5), 15_000);
+        assert_eq!(played(90), 100_000);
+        assert_eq!(played(600), 240_000);
+    }
+
+    #[test]
+    fn position_stays_without_a_usable_timestamp() {
+        assert_eq!(advance(10_000, 240_000, 0, NOW), 10_000);
+        assert_eq!(played(-5), 10_000);
     }
 }
