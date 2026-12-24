@@ -236,9 +236,6 @@ impl Model {
             Event::Displays(list) => self.displays = list,
             Event::Sounds(list) => self.alarms.set_system(list),
             Event::SoundPicked(sound) => self.pick_sound(sound, out),
-            // 改任一设置都会再报一次有无密钥
-            Event::WechatKey(WechatKey::Missing)
-                if matches!(self.wechat, WechatKey::Working | WechatKey::Failed(_)) => {}
             Event::WechatKey(key) => self.wechat = key,
             Event::Update(update) => {
                 if let Update::Ready(version) = &update {

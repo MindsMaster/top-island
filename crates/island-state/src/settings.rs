@@ -42,7 +42,7 @@ pub struct Setup {
     pub waiting: bool,
     pub find: Find,
     pub found: Vec<WeatherCity>,
-    /// 重新获取期间仍为真
+    /// 重新获取失败也仍为真
     pub has_key: bool,
     pub reset: Reset,
     pub install_failed: bool,
@@ -148,8 +148,9 @@ impl Setup {
                 *grant != Grant::Granted || list.iter().any(stuck)
             }),
             Event::WechatKey(key) => match key {
-                WechatKey::Working => {}
-                key => self.has_key = *key == WechatKey::Ready,
+                WechatKey::Ready => self.has_key = true,
+                WechatKey::Missing => self.has_key = false,
+                WechatKey::Working | WechatKey::Failed(_) => {}
             },
             Event::Failed(command, _) => self.fail(command, now),
             _ => {}
@@ -331,14 +332,17 @@ mod tests {
     }
 
     #[test]
-    fn old_key_stays_known_while_fetching_a_new_one() {
-        let mut s = Setup::default();
-        s.hear(&Event::WechatKey(WechatKey::Ready), None, 0);
-        s.hear(&Event::WechatKey(WechatKey::Working), None, 0);
-        assert!(s.has_key);
-        let bad = WechatKey::Failed("no-account".into());
-        s.hear(&Event::WechatKey(bad), None, 0);
-        assert!(!s.has_key);
+    fn only_a_new_key_changes_whether_there_is_one() {
+        for (start, had) in [(WechatKey::Ready, true), (WechatKey::Missing, false)] {
+            let mut s = Setup::default();
+            s.hear(&Event::WechatKey(start), None, 0);
+            for step in [WechatKey::Working, WechatKey::Failed("no-account".into())] {
+                s.hear(&Event::WechatKey(step), None, 0);
+                assert_eq!(s.has_key, had);
+            }
+            s.hear(&Event::WechatKey(WechatKey::Ready), None, 0);
+            assert!(s.has_key);
+        }
     }
 
     #[test]
