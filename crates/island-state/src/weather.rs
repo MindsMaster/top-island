@@ -7,6 +7,7 @@ use serde_json::Value;
 use crate::message::{Command, Lang, WeatherData, WeatherReply};
 
 const REFRESH_MS: i64 = 600_000;
+const RETRY_MS: i64 = 30_000;
 const HOURLY_COUNT: usize = 23;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -249,6 +250,7 @@ pub struct Weather {
     code: Option<i64>,
     night: Option<bool>,
     failed: bool,
+    failures: u32,
     loading: bool,
     refetch: bool,
     target: Option<WeatherCity>,
@@ -271,6 +273,7 @@ impl Weather {
             code: None,
             night: None,
             failed: false,
+            failures: 0,
             loading: false,
             refetch: false,
             target: active_city(config).cloned(),
@@ -331,7 +334,12 @@ impl Weather {
             }
             WeatherData::Failed => true,
         };
-        if !self.failed {
+        if self.failed {
+            self.due = now + (RETRY_MS << self.failures.min(5)).min(REFRESH_MS);
+            self.failures += 1;
+        } else {
+            self.due = now + REFRESH_MS;
+            self.failures = 0;
             self.city = reply.city;
         }
         if self.view == View::Rain && self.rain().is_none() {
@@ -400,9 +408,9 @@ impl Weather {
 
     pub fn desc(&self) -> Desc<'_> {
         match (&self.cap, self.code) {
-            _ if self.failed => Desc::Failed,
             (Some(cap), _) => Desc::Cap(cap),
             (None, Some(code)) => Desc::Code(code),
+            (None, None) if self.failed => Desc::Failed,
             (None, None) => Desc::Loading,
         }
     }
@@ -731,7 +739,7 @@ mod tests {
     }
 
     #[test]
-    fn failure_keeps_the_last_reading_until_retried() {
+    fn failure_keeps_the_last_reading() {
         let mut w = start(&config(true, "auto"));
         w.take(reply(WeatherData::Msn(msn())), now(), &mut Vec::new());
         let mut out = Vec::new();
@@ -742,10 +750,38 @@ mod tests {
         assert_eq!(out.len(), 1);
         assert_eq!(w.next(), due + REFRESH_MS);
         w.take(reply(WeatherData::Failed), due, &mut out);
-        assert_eq!((w.desc(), w.temp), (Desc::Failed, Some(25)));
-        w.tick(w.next(), &mut out);
-        assert_eq!(w.desc(), Desc::Cap("多云"));
+        assert_eq!((w.desc(), w.temp), (Desc::Cap("多云"), Some(25)));
         w.take(reply(WeatherData::Msn(json!([]))), due, &mut out);
+        assert_eq!(w.desc(), Desc::Cap("多云"));
+    }
+
+    #[test]
+    fn failures_are_retried_soon_then_less_often() {
+        let mut w = start(&config(true, "auto"));
+        let mut at = now();
+        let mut fail = |w: &mut Weather| {
+            w.take(reply(WeatherData::Failed), at, &mut Vec::new());
+            let due = w.next();
+            let mut out = Vec::new();
+            w.tick(due - 1, &mut out);
+            assert!(out.is_empty());
+            w.tick(due, &mut out);
+            assert_eq!(out.len(), 1);
+            (due - std::mem::replace(&mut at, due)) / 1000
+        };
+        assert_eq!(w.desc(), Desc::Loading);
+        let waits = [(); 7].map(|()| fail(&mut w));
+        assert_eq!(waits, [30, 60, 120, 240, 480, 600, 600]);
+        w.take(reply(WeatherData::Msn(msn())), now(), &mut Vec::new());
+        assert_eq!(w.next(), now() + REFRESH_MS);
+        w.take(reply(WeatherData::Failed), now(), &mut Vec::new());
+        assert_eq!(w.next(), now() + RETRY_MS);
+    }
+
+    #[test]
+    fn failure_with_nothing_to_show_is_told() {
+        let mut w = start(&config(true, "auto"));
+        w.take(reply(WeatherData::Failed), now(), &mut Vec::new());
         assert_eq!(w.desc(), Desc::Failed);
     }
 
