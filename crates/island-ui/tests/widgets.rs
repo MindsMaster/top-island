@@ -553,6 +553,22 @@ fn emptying_the_number_puts_the_old_one_back() {
 }
 
 #[test]
+fn stepper_steps_from_a_half_typed_number() {
+    let mut r = sizer();
+    for (typed, key, want) in [
+        ("60", "up", 65),
+        ("60", "up up", 70),
+        ("999", "down", 145),
+        ("", "up", 150),
+    ] {
+        r.keys("ctrl-a backspace");
+        r.write(typed);
+        r.keys(key);
+        assert_eq!(r.change(|p, _, _| p.size), want, "{typed} {key}");
+    }
+}
+
+#[test]
 fn time_jumps_to_minutes_when_hours_are_done() {
     let mut r = panel(|p, cx| {
         let done = cx.listener(|p, _, _, _| p.clicks += 1);

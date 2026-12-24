@@ -40,24 +40,19 @@ impl State {
             input.set_text(value.to_string(), cx);
             input
         });
-        let watch = cx.subscribe_in(
-            &input,
-            window,
-            |this, input, event, window, cx| match event {
-                InputEvent::Submit => window.blur(cx),
-                InputEvent::Cancel => this.show(this.value, cx),
-                InputEvent::Blur => {
-                    let typed = input.read(cx).text().parse().unwrap_or(this.value);
-                    let next = typed.clamp(*this.range.start(), *this.range.end());
-                    this.show(next, cx);
-                    if let Some(act) = this.act.clone().filter(|_| next != this.value) {
-                        this.value = next;
-                        act(&next, window, cx);
-                    }
+        let watch = cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
+            InputEvent::Submit => window.blur(cx),
+            InputEvent::Cancel => this.show(this.value, cx),
+            InputEvent::Blur => {
+                let next = this.typed(cx);
+                this.show(next, cx);
+                if let Some(act) = this.act.clone().filter(|_| next != this.value) {
+                    this.value = next;
+                    act(&next, window, cx);
                 }
-                InputEvent::Change => {}
-            },
-        );
+            }
+            InputEvent::Change => {}
+        });
         Self {
             input,
             value,
@@ -65,6 +60,11 @@ impl State {
             act: None,
             _watch: watch,
         }
+    }
+
+    fn typed(&self, cx: &App) -> i32 {
+        let typed = self.input.read(cx).text().parse().unwrap_or(self.value);
+        typed.clamp(*self.range.start(), *self.range.end())
     }
 
     fn show(&self, value: i32, cx: &mut Context<Self>) {
@@ -153,13 +153,18 @@ impl RenderOnce for Stepper {
             .rounded(px(10.0))
             .bg(c.surface_2)
             .on_key_down(move |event: &KeyDownEvent, window, cx| {
-                let next = match event.keystroke.key.as_str() {
-                    "up" => value + step,
-                    "down" => value - step,
+                let by = match event.keystroke.key.as_str() {
+                    "up" => step,
+                    "down" => -step,
                     _ => return,
                 };
+                let next = state.update(cx, |state, cx| {
+                    let next = (state.typed(cx) + by).clamp(low, high);
+                    state.show(next, cx);
+                    next
+                });
                 if let Some(act) = &keys {
-                    act(&next.clamp(low, high), window, cx);
+                    act(&next, window, cx);
                 }
                 cx.stop_propagation();
             })
