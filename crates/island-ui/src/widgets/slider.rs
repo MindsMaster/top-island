@@ -16,6 +16,7 @@ pub struct Slider {
     range: RangeInclusive<f32>,
     step: f32,
     tint: Option<Hsla>,
+    held: Option<Rc<Cell<bool>>>,
     pub(super) drag: Option<Act<f32>>,
     pub(super) act: Option<Act<f32>>,
 }
@@ -37,6 +38,7 @@ impl Slider {
             step: (range.end() - range.start()) / 100.0,
             range,
             tint: None,
+            held: None,
             drag: None,
             act: None,
         }
@@ -51,6 +53,12 @@ impl Slider {
         self.tint = Some(tint);
         self
     }
+
+    /// 外面置否即作废这次拖动
+    pub fn held(mut self, held: &Rc<Cell<bool>>) -> Self {
+        self.held = Some(held.clone());
+        self
+    }
 }
 
 impl RenderOnce for Slider {
@@ -58,7 +66,7 @@ impl RenderOnce for Slider {
         let c = Look::get(cx).palette();
         let now = cx.background_executor().now();
         let state = window.use_keyed_state((self.id.clone(), "drag"), cx, |_, cx| State {
-            held: Rc::default(),
+            held: self.held.unwrap_or_default(),
             at: self.value,
             hovered: false,
             thick: Spring::at(0.0, now),

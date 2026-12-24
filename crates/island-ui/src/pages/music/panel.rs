@@ -1,3 +1,5 @@
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
@@ -32,6 +34,7 @@ pub struct Panel {
     /// 停播后留着 离场时还要画
     song: Option<Song>,
     full: Spring,
+    held: Rc<Cell<bool>>,
     tick: Option<Task<()>>,
 }
 
@@ -86,8 +89,10 @@ impl Tint {
 
 impl Panel {
     pub fn new(store: Entity<Store>, _: &mut Window, cx: &mut Context<Self>) -> Self {
-        cx.observe(&store, |_, store, cx| {
+        cx.observe(&store, |this, store, cx| {
             let music = &store.read(cx).model.music;
+            // 换歌会清掉 scrub
+            this.held.set(this.held.get() && music.scrubbing());
             if music.scrubbing() && !music.seekable() {
                 store.update(cx, |store, cx| {
                     store.act(cx, |model, _, _| model.music.drop_scrub());
@@ -119,6 +124,7 @@ impl Panel {
             shown: None,
             song: None,
             full: Spring::at(if loaded { FULL } else { 0.0 }, now),
+            held: Rc::default(),
             tick: None,
         }
     }
@@ -167,7 +173,8 @@ impl Panel {
         let toggle = self.store.clone();
         let bar = Slider::new("progress", at as f32, 0.0..=end as f32)
             .step(1000.0)
-            .tint(tint);
+            .tint(tint)
+            .held(&self.held);
         let bar = if song.seekable {
             let (drag, drop) = (self.store.clone(), self.store.clone());
             bar.on_drag(move |at, _, cx| {

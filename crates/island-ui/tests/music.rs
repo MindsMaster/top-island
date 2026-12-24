@@ -162,6 +162,34 @@ fn losing_seek_mid_drag_gives_the_place_back() {
 }
 
 #[test]
+fn next_song_mid_drag_ends_the_drag() {
+    for wait in [0, 200] {
+        let mut s = opened(|_| {});
+        let at = s.center("progress");
+        s.hold(at);
+        s.drag_to(at + point(px(20.0), px(0.0)));
+        s.settle();
+        let song = MusicState {
+            track: Some("下一站".into()),
+            song_id: Some("demo:2".into()),
+            position_ms: 0,
+            ..state(&mut s)
+        };
+        s.data(|store, cx| store.receive(Event::Music(song), cx));
+        s.run(wait);
+        s.sent();
+        s.drag_to(at);
+        assert!(position(&mut s) < 30_000, "{wait}");
+        s.release(at);
+        let sent = s.sent();
+        assert!(sent.is_empty(), "{wait} {sent:?}");
+
+        s.click(at);
+        assert!(matches!(s.sent()[..], [Command::Seek(_)]), "{wait}");
+    }
+}
+
+#[test]
 fn bar_is_read_only_without_seeking() {
     let mut s = opened(|m| m.seek_supported = false);
     press(&mut s, "progress");
