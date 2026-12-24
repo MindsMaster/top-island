@@ -202,7 +202,8 @@ impl RenderOnce for Scroll {
                     }
                     if let Some(want) = window.take_autoscroll() {
                         let by = reach(view_of.bounds(), want);
-                        if by != 0.0 {
+                        // 分数缩放下取整后总差一点
+                        if by.abs() >= 1.0 {
                             let follow = follow.clone();
                             cx.defer(move |cx| {
                                 follow.update(cx, |state, cx| {

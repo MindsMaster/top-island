@@ -528,6 +528,31 @@ fn time_jumps_to_minutes_when_hours_are_done() {
 }
 
 #[test]
+fn open_select_rests_at_any_scale() {
+    for (scale, height, count) in [(1.5, 190.0, 12), (1.3, 300.0, 5), (1.1, 190.0, 12)] {
+        let mut r = Rig::new(
+            DARK,
+            scale,
+            (400.0, height),
+            |_, _| (),
+            move |_, _, _| {
+                let labels: Vec<_> = (0..count).map(|i| format!("第 {i} 项")).collect();
+                let select = Select::new("select", labels, 0).on_change(|_, _, _| {});
+                div().p(px(20.0)).child(select)
+            },
+        )
+        .unwrap();
+        let button = r.center("select");
+        r.click(button);
+        for key in ["end", "up up up up up up up", "home"] {
+            r.keys(key);
+            r.settle();
+            assert!(!r.wants_frame(), "{scale} {key}");
+        }
+    }
+}
+
+#[test]
 fn select_by_mouse_and_keys() {
     let mut r = panel(|p, cx| {
         let labels: Vec<_> = (0..12).map(|i| format!("第 {i} 项")).collect();
