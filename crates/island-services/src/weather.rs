@@ -17,7 +17,7 @@ const BUNDLE_TIMEOUT: Duration = Duration::from_secs(20);
 /// ipwho.is 免费 HTTPS 免 key
 const IP_CITY_URL: &str = "https://ipwho.is/?lang=";
 /// IP 定位失败的兜底
-const FALLBACK_CITY: &str = "北京";
+const FALLBACK: (f64, f64, &str) = (39.9075, 116.3972, "北京");
 
 const MSN_PAGE_URL: &str = "https://www.msn.com/zh-cn/weather/forecast";
 const MSN_OVERVIEW_URL: &str = "https://api.msn.cn/weatherfalcon/weather/overview";
@@ -133,32 +133,19 @@ fn ip_city(lang: Lang) -> AppResult<IpCityInfo> {
     Ok(info)
 }
 
-fn geocode(city: &str) -> AppResult<(f64, f64)> {
-    let data = fetch_json(&format!(
-        "https://geocoding-api.open-meteo.com/v1/search?name={}&count=1&language=zh",
-        urlencoded(city),
-    ))?;
-    let hit = &data["results"][0];
-    hit["latitude"]
-        .as_f64()
-        .zip(hit["longitude"].as_f64())
-        .ok_or_else(|| AppError::new(format!("error.network: 查不到 {city}")))
-}
-
 /// city 为空走自动定位
 pub fn report(city: Option<&WeatherCity>, lang: Lang) -> WeatherReply {
     let Some(city) = city else {
         let info = locate(lang);
         let located = info.as_ref().map_or(String::new(), |i| i.city.clone());
-        let known = info.and_then(|i| i.lat.zip(i.lon));
-        let (at, city) = match known {
-            Some(at) => (Ok(at), located.clone()),
-            None => (geocode(FALLBACK_CITY), FALLBACK_CITY.into()),
-        };
+        let (lat, lon, city) = info
+            .as_ref()
+            .and_then(|i| Some((i.lat?, i.lon?, i.city.as_str())))
+            .unwrap_or(FALLBACK);
         return WeatherReply {
+            city: city.into(),
+            data: fetch(lat, lon, lang),
             located,
-            city,
-            data: at.map_or_else(failed, |(lat, lon)| fetch(lat, lon, lang)),
         };
     };
     std::thread::scope(|s| {
