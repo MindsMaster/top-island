@@ -203,12 +203,27 @@ fn suppress_banner_for(aumid: &str) {
 }
 
 /// 不再压横幅 直到下次 sync
-pub(crate) fn release_banners() {
+pub(crate) fn release_banners() -> HashMap<String, i32> {
     lock_state().suppress = false;
-    restore_all_banners();
+    restore_all_banners()
 }
 
-fn restore_all_banners() {
+/// 须先于 sync 监视线程也写记录
+pub(crate) fn suppress_again(map: &HashMap<String, i32>) {
+    if map.is_empty() {
+        return;
+    }
+    if let Err(e) = persist::set(SUPPRESS_KEY, serde_json::json!(map)) {
+        eprintln!("[notify] 记录横幅原值失败: {e}");
+    }
+    for aumid in map.keys() {
+        if let Err(e) = island_windows::banner::set_banner(aumid, Some(0)) {
+            eprintln!("[notify] 关闭横幅失败({aumid}): {e}");
+        }
+    }
+}
+
+fn restore_all_banners() -> HashMap<String, i32> {
     let map = suppressed_map();
     for (aumid, prior) in &map {
         let value = if *prior >= 0 { Some(*prior) } else { None };
@@ -221,6 +236,7 @@ fn restore_all_banners() {
             eprintln!("[notify] 清空横幅记录失败: {e}");
         }
     }
+    map
 }
 
 #[derive(Debug)]

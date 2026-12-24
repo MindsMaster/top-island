@@ -105,9 +105,10 @@ pub fn run(command: Command, leave: impl FnOnce(Leave) + Send + 'static) {
         }
         Command::Store(key, value) => DISK.post(move || note("存盘", persist::set(key, value))),
         Command::ClearStore => DISK.attempt(command, || {
-            notify::release_banners();
+            let released = notify::release_banners();
             if let Err(e) = persist::clear(wechat::forget_key) {
                 let settings = settings::load();
+                notify::suppress_again(&released);
                 notify::sync(&settings);
                 wechat::sync(&settings);
                 return Err(e);
@@ -254,9 +255,15 @@ mod tests {
     use super::*;
     use std::fs::{create_dir, create_dir_all, read, remove_dir, remove_dir_all, OpenOptions};
     use std::os::windows::fs::OpenOptionsExt;
+    use std::path::Path;
     use std::process::Command as Process;
 
+    use island_windows::banner::{get_banner, set_banner};
+    use windows::Win32::System::Registry::{RegOverridePredefKey, HKEY, HKEY_CURRENT_USER};
+    use winreg::RegKey;
+
     const FILE_SHARE_READ: u32 = 1;
+    const APPS: [&str; 2] = ["top-island-keep-a", "top-island-keep-b"];
 
     /// 数据目录须在进程启动前换掉
     #[test]
@@ -264,6 +271,7 @@ mod tests {
         const CHILD: &str = "TOP_ISLAND_TEST_DATA";
         if let Ok(data) = std::env::var(CHILD) {
             assert_eq!(std::env::var("APPDATA").unwrap(), data);
+            let _hive = redirect_registry(Path::new(&data));
             return check_failed_clear();
         }
         let data = std::env::temp_dir().join(format!("top-island-keep-{}", std::process::id()));
@@ -280,6 +288,20 @@ mod tests {
         assert!(status.success());
     }
 
+    /// 横幅开关写进临时文件 不碰真实注册表
+    fn redirect_registry(data: &Path) -> RegKey {
+        let hive = RegKey::load_app_key(data.join("hkcu.dat"), false).unwrap();
+        let marker = format!("top-island-{}", std::process::id());
+        hive.create_subkey(&marker).unwrap();
+        unsafe { RegOverridePredefKey(HKEY_CURRENT_USER, Some(HKEY(hive.raw_handle() as _))) }
+            .ok()
+            .unwrap();
+        RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
+            .open_subkey(&marker)
+            .unwrap();
+        hive
+    }
+
     fn check_failed_clear() {
         let (tx, left) = channel();
         let clear = || {
@@ -293,6 +315,11 @@ mod tests {
         settings.notifications.wechat = true;
         let saved = serde_json::to_value(&settings).unwrap();
         persist::set("settings", saved.clone()).unwrap();
+        let priors = serde_json::json!({ APPS[0]: -1, APPS[1]: 1 });
+        persist::set("notifySuppressedApps", priors.clone()).unwrap();
+        for app in APPS {
+            set_banner(app, Some(0)).unwrap();
+        }
         let key = wechat::tests::plant_key();
         notify::tests::pretend_watching();
         notify::sync(&settings);
@@ -302,6 +329,12 @@ mod tests {
             assert!(key.exists(), "{step}");
             assert!(wechat::tests::running(), "{step}");
             assert!(notify::tests::suppressing(), "{step}");
+            assert_eq!(APPS.map(|a| get_banner(a).unwrap()), [Some(0); 2], "{step}");
+            assert_eq!(
+                persist::get("notifySuppressedApps").as_ref(),
+                Some(&priors),
+                "{step}"
+            );
         };
         kept("start");
 
@@ -324,12 +357,13 @@ mod tests {
         let on_disk: serde_json::Value = serde_json::from_slice(&read(&store).unwrap()).unwrap();
         assert_eq!(
             on_disk,
-            serde_json::json!({ "settings": saved, "later": 1 })
+            serde_json::json!({ "settings": saved, "notifySuppressedApps": priors, "later": 1 })
         );
 
         clear();
         assert_eq!(left.try_recv(), Ok(Leave::Restart));
         assert!(!key.exists() && !wechat::tests::running() && !notify::tests::suppressing());
+        assert_eq!(APPS.map(|a| get_banner(a).unwrap()), [None, Some(1)]);
         assert_eq!(read(&store).unwrap(), b"{}");
     }
 }
