@@ -45,6 +45,7 @@ impl Island {
             &mut self.swipe,
             &mut self.edge,
             &mut self.edge_shown,
+            &mut self.urgent,
             &mut self.row,
             &mut self.mark,
         ];
@@ -257,11 +258,11 @@ impl Render for Island {
             shape(block, TOP).shadow(all)
         });
         let edge = self.edge.value();
-        let color = if edge > 60.0 {
-            look.skin(island_state::tone::WAITING).vivid
-        } else {
-            hex(0x808080).opacity(0.5)
-        };
+        let color = mix(
+            hex(0x808080).opacity(0.5),
+            look.skin(island_state::tone::WAITING).vivid,
+            self.urgent.value() / FULL,
+        );
         div()
             .size_full()
             .relative()

@@ -596,3 +596,29 @@ fn hover_buttons_work_through_a_nudge() {
     s.click(gear);
     assert!(s.sent().contains(&Command::OpenSettings(None)));
 }
+
+#[test]
+fn edge_color_never_flips_in_one_frame() {
+    let mut s = stage();
+    let at = s.center("pill");
+    s.drag(at, 0.0, -30.0);
+    s.point_to(FAR);
+    s.settle();
+    let edge = |s: &mut Stage| s.shot().unwrap().get_pixel(WINDOW.width as u32 / 2, 1).0;
+    let far = |a: [u8; 4], b: [u8; 4]| (0..3).map(|i| a[i].abs_diff(b[i])).max().unwrap();
+    let mut one = agents_sample::work();
+    one.phase = island_agents::hub::Phase::Waiting;
+    for sessions in [vec![one], vec![]] {
+        let first = edge(&mut s);
+        let mut last = first;
+        let mut most = 0;
+        give(&mut s, Event::AgentSessions(sessions));
+        for _ in 0..60 {
+            s.run(16);
+            let now = edge(&mut s);
+            most = most.max(far(now, last));
+            last = now;
+        }
+        assert!(most < far(first, last) / 2, "{most} {first:?} {last:?}");
+    }
+}

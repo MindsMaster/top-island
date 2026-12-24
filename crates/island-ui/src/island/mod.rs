@@ -26,7 +26,7 @@ use crate::motion::{reduced, Fade, Feel, Spring, CLOSE, FULL, HOVER, OPEN, SWAP}
 use crate::outline::{outline, Block, CAP_CORNER, DOCK, DROP};
 use crate::pages::{self, cap, cap_text, CAP, PAGE, WIDEST};
 use crate::rim::{rim, Sweep};
-use crate::widgets::{Button, Glyph, IconButton, LongText, Tap};
+use crate::widgets::{mix, Button, Glyph, IconButton, LongText, Tap};
 use crate::{assets, strings as s, Store};
 
 mod bar;
@@ -143,6 +143,7 @@ pub struct Island {
     cast: Cast,
     edge: Spring,
     edge_shown: Spring,
+    urgent: Spring,
     row: Spring,
     mark: Spring,
     /// 内容换过 下次量到尺寸时用它
@@ -216,6 +217,7 @@ impl Island {
             cast: [at(FULL), at(0.0), at(0.0), at(0.0)],
             edge: at(24.0),
             edge_shown: at(0.0),
+            urgent: at(0.0),
             row: at(0.0),
             mark: at(0.0),
             feel: None,
@@ -488,6 +490,7 @@ impl Island {
         };
         self.edge.aim(edge, feel, now);
         self.edge_shown.aim(shown, EASE, now);
+        self.urgent.aim(if urgent { FULL } else { 0.0 }, EASE, now);
 
         if self.nudged != nudge {
             self.nudged = nudge;
