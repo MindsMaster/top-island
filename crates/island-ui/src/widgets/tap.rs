@@ -38,6 +38,7 @@ pub struct Tap {
     sink: f32,
     disabled: bool,
     quiet: bool,
+    skip: bool,
     loose: bool,
     focus: Option<FocusHandle>,
     role: Role,
@@ -74,6 +75,7 @@ impl Tap {
             sink: 0.0,
             disabled: false,
             quiet: false,
+            skip: false,
             loose: false,
             focus: None,
             role: Role::Button,
@@ -106,6 +108,12 @@ impl Tap {
     /// 不进 Tab 顺序 不夺焦点
     pub fn quiet(mut self) -> Self {
         self.quiet = true;
+        self
+    }
+
+    /// 不进 Tab 顺序 仍可夺焦点
+    pub fn skip(mut self) -> Self {
+        self.skip = true;
         self
     }
 
@@ -171,7 +179,8 @@ impl RenderOnce for Tap {
                 hot: state.hot.value() / FULL,
                 down: state.down.value() / FULL,
             };
-            (touch, state.focus.clone().tab_stop(live && !self.quiet))
+            let stop = live && !self.quiet && !self.skip;
+            (touch, state.focus.clone().tab_stop(stop))
         });
 
         let [rest, hot, down] = self.fill;

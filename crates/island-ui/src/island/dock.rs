@@ -1,6 +1,8 @@
 use super::paint::shape;
 use super::*;
 
+const GEAR: usize = Page::ALL.len();
+
 fn page_icon(page: Page) -> &'static str {
     match page {
         Page::Weather => "weather",
@@ -124,6 +126,7 @@ impl Island {
                 .label(title)
                 .round(10.0)
                 .focus(&self.tabs[i])
+                .when(!on && i != GEAR, Tap::skip)
                 .when(!on, |el| {
                     el.fill(gpui::transparent_black(), c.surface_2, c.surface_3)
                 })
@@ -171,7 +174,7 @@ impl Island {
                         }),
                 )
         });
-        let gear = tab(8, "gear", s::open_settings(look.lang), false)
+        let gear = tab(GEAR, "gear", s::open_settings(look.lang), false)
             .children(ready.then(|| badge(c.danger, c.surface)))
             .when(live, |el| {
                 el.on_click(cx.listener(|this, event: &ClickEvent, window, cx| {

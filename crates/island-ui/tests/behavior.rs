@@ -473,6 +473,27 @@ fn escape_reaches_the_island_after_tabbing_and_turning() {
 }
 
 #[test]
+fn tab_stops_at_the_current_page_and_settings_only() {
+    let settings = |s: &mut Stage| {
+        let sent = s.sent();
+        sent.iter().any(|c| matches!(c, Command::OpenSettings(_)))
+    };
+    let mut s = opened();
+    s.keys("tab tab enter");
+    assert!(settings(&mut s));
+
+    let mut s = opened();
+    s.keys("tab right right left right");
+    s.settle();
+    assert_eq!(s.island(|i| i.page()), Page::Agents);
+    s.keys("tab shift-tab left");
+    s.settle();
+    assert_eq!(s.island(|i| i.page()), Page::Music);
+    s.keys("tab enter");
+    assert!(settings(&mut s));
+}
+
+#[test]
 fn waking_up_catches_up_at_once() {
     let mut s = stage();
     let ringing = s.data(|store, cx| {
