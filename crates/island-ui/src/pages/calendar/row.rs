@@ -8,7 +8,8 @@ use crate::look::{icon, Look};
 use crate::strings as s;
 use crate::widgets::{row, IconButton, LongText, Tap, Tick};
 
-pub fn draw(panel: &Entity<Panel>, task: &Task, done: bool, cx: &App) -> Tap {
+pub fn draw(panel: &Entity<Panel>, task: &Task, cx: &App) -> Tap {
+    let done = task.done;
     let look = Look::get(cx);
     let (lang, c) = (look.lang, look.palette());
     let id = SharedString::from(&task.id);
@@ -24,14 +25,18 @@ pub fn draw(panel: &Entity<Panel>, task: &Task, done: bool, cx: &App) -> Tap {
         s::task_complete(lang)
     };
     let tick = {
-        let (panel, id, to) = (panel.clone(), id.clone(), !task.done);
-        move |cx: &mut App| panel.update(cx, |panel, cx| panel.tick(id.clone(), to, cx))
+        let (panel, id, to) = (panel.clone(), id.clone(), !done);
+        move |cx: &mut App| panel.update(cx, |panel, cx| panel.tick(&id, to, cx))
     };
     let (press, panel) = (tick.clone(), panel.clone());
     let by = task.source == Source::Ai && !done;
     row(key.clone(), cx)
         .label(&task.text)
-        .on_click(move |_, _, cx| press(cx))
+        .on_click(move |event, _, cx| {
+            if event.click_count() < 2 {
+                press(cx);
+            }
+        })
         .child(Tick::new((key.clone(), "tick"), label, done).on_change(move |_, _, cx| tick(cx)))
         .child(
             div()

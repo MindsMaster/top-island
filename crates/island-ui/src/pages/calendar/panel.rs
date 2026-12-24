@@ -1,6 +1,6 @@
 use gpui::prelude::*;
 use gpui::{
-    canvas, div, px, App, Context, Div, Entity, FocusHandle, Focusable, FontWeight, KeyDownEvent,
+    canvas, div, px, Context, Div, Entity, FocusHandle, Focusable, FontWeight, KeyDownEvent,
     SharedString, Window,
 };
 use island_state::tasks::Month;
@@ -10,7 +10,6 @@ use jiff::ToSpan;
 use super::grid::{self, sub, View, WIDTH};
 use super::row;
 use crate::look::{icon, Lang, Look};
-use crate::pages::tasks::mark_later;
 use crate::widgets::{field, InputEvent, List, Scroll, Swap, Tabs, Tap, TextInput, TimeInput};
 use crate::{strings as s, Store};
 
@@ -25,7 +24,6 @@ pub struct Panel {
     left: Date,
     /// 换了天 列表回到顶上
     fresh: bool,
-    ticked: Vec<(SharedString, bool)>,
     input: Entity<TextInput>,
     time: (u32, u32),
     all_day: bool,
@@ -49,7 +47,6 @@ impl Panel {
             month: Month::new(today),
             left: today,
             fresh: false,
-            ticked: Vec::new(),
             input,
             time: NINE,
             all_day: false,
@@ -72,17 +69,10 @@ impl Panel {
         self.turn(|month| month.pick(date), cx);
     }
 
-    pub(super) fn tick(&mut self, id: SharedString, done: bool, cx: &mut Context<Self>) {
-        if self.ticked.iter().any(|(x, _)| *x == id) {
-            return;
-        }
-        self.ticked.push((id.clone(), done));
-        cx.notify();
-        let (me, gone) = (cx.weak_entity(), id.clone());
-        let clear = move |cx: &mut App| {
-            let _ = me.update(cx, |this, _| this.ticked.retain(|(x, _)| *x != gone));
-        };
-        mark_later(&self.store, &id, done, clear, cx);
+    pub(super) fn tick(&mut self, id: &str, done: bool, cx: &mut Context<Self>) {
+        self.store.update(cx, |store, cx| {
+            store.act(cx, |model, _, out| model.tasks.mark(id, done, out));
+        });
     }
 
     pub(super) fn remove(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -213,13 +203,7 @@ impl Panel {
     fn list(&mut self, cx: &mut Context<Self>) -> Scroll {
         let panel = cx.entity();
         let tasks = self.store.read(cx).model.tasks.on(self.month.selected);
-        let items: Vec<_> = tasks
-            .into_iter()
-            .map(|task| {
-                let ticked = self.ticked.iter().find(|(id, _)| *id == task.id);
-                (task.clone(), ticked.map_or(task.done, |(_, on)| *on))
-            })
-            .collect();
+        let items: Vec<_> = tasks.into_iter().cloned().collect();
         let top = canvas(
             |bounds, window, _| window.request_autoscroll(bounds),
             |_, _, _, _| {},
@@ -232,8 +216,8 @@ impl Panel {
             .child(List::new(
                 "calendar-rows",
                 items,
-                |(task, _)| SharedString::from(&task.id),
-                move |(task, done), _, cx| row::draw(&panel, task, *done, cx),
+                |task| SharedString::from(&task.id),
+                move |task, _, cx| row::draw(&panel, task, cx),
             ))
     }
 

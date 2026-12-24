@@ -212,16 +212,14 @@ fn all_day_hides_the_time_and_resets_after_adding() {
 #[test]
 fn clicking_twice_quickly_ticks_once() {
     let mut s = opened(sample::few);
-    tap(&mut s, "t0");
-    s.run(48);
-    tap(&mut s, "t0-tick");
-    assert!(stored(&mut s).is_none());
-    s.settle();
-    let list = stored(&mut s).unwrap();
-    assert_eq!(
-        (&list[0]["done"], &list[1]["done"]),
-        (&json!(true), &json!(false))
-    );
+    for (i, name) in ["t0", "t1-tick"].into_iter().enumerate() {
+        let at = s.center(name);
+        s.click(at);
+        assert_eq!(stored(&mut s).expect(name)[i]["done"], true);
+        s.click_again(at, 2);
+        assert!(stored(&mut s).is_none(), "{name}");
+        s.settle();
+    }
     press(&mut s, "t0-tick");
     assert_eq!(stored(&mut s).unwrap()[0]["done"], false);
 }

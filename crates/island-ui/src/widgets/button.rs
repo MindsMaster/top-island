@@ -524,7 +524,11 @@ impl RenderOnce for Tick {
                     )
             })
             .when_some(self.act, |el, act| {
-                el.on_click(move |_, window, cx| act(&!on, window, cx))
+                el.on_click(move |event, window, cx| {
+                    if event.click_count() < 2 {
+                        act(&!on, window, cx);
+                    }
+                })
             })
     }
 }
