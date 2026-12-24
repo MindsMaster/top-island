@@ -241,8 +241,11 @@ pub fn fit_panel(hwnd: isize, panel: Panel) -> Result<()> {
 /// 焦点还给原来的窗口 不可在 GPUI 借用期间调用
 pub fn give_back_focus(hwnd: isize) {
     unsafe {
-        if GetForegroundWindow() == HWND(hwnd as *mut _) {
-            let _ = SetForegroundWindow(crate::input::front());
+        if GetForegroundWindow() == HWND(hwnd as *mut _)
+            && !SetForegroundWindow(crate::input::front()).as_bool()
+        {
+            // 原窗口已关闭
+            let _ = SetForegroundWindow(GetShellWindow());
         }
     }
 }
