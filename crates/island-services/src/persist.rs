@@ -2,7 +2,8 @@ use std::fs::File;
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::{Mutex, MutexGuard, Once, OnceLock};
+use std::time::Duration;
 
 use crate::error::{AppError, AppResult};
 
@@ -21,6 +22,9 @@ impl std::fmt::Debug for Store {
 
 static STORE: OnceLock<Store> = OnceLock::new();
 static CLEARED: AtomicBool = AtomicBool::new(false);
+static DIRTY: AtomicBool = AtomicBool::new(false);
+
+const RETRY_EVERY: Duration = Duration::from_secs(30);
 
 fn read_json(path: &std::path::Path) -> Option<serde_json::Map<String, serde_json::Value>> {
     let text = std::fs::read_to_string(path).ok()?;
@@ -75,7 +79,9 @@ fn flush(guard: &serde_json::Map<String, serde_json::Value>) -> AppResult<()> {
         })
         .map_err(|e| AppError::io_at("写 store.tmp", &e))?;
     if path.exists() {
-        std::fs::copy(path, &bak).map_err(|e| AppError::io_at("备份 store.bak", &e))?;
+        if let Err(e) = std::fs::copy(path, &bak) {
+            eprintln!("[persist] 备份 store.bak 失败: {e}");
+        }
     }
     std::fs::rename(&tmp, path).map_err(|e| AppError::io_at("替换 store.json", &e))?;
     Ok(())
@@ -91,7 +97,33 @@ pub fn set(key: &str, value: serde_json::Value) -> AppResult<()> {
         return Ok(());
     }
     guard.insert(key.to_string(), value);
-    flush(&guard)
+    save(&guard)
+}
+
+fn save(guard: &serde_json::Map<String, serde_json::Value>) -> AppResult<()> {
+    let done = flush(guard);
+    DIRTY.store(done.is_err(), Ordering::Relaxed);
+    if done.is_err() {
+        static START: Once = Once::new();
+        START.call_once(|| {
+            let _ = std::thread::Builder::new()
+                .name("store-retry".into())
+                .spawn(|| loop {
+                    std::thread::sleep(RETRY_EVERY);
+                    let _ = retry();
+                });
+        });
+    }
+    done
+}
+
+/// 补写上次没存成的
+pub(crate) fn retry() -> AppResult<()> {
+    let guard = lock();
+    if !DIRTY.load(Ordering::Relaxed) || CLEARED.load(Ordering::Relaxed) {
+        return Ok(());
+    }
+    save(&guard)
 }
 
 /// 此后不再存盘 须随即重启

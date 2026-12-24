@@ -228,6 +228,7 @@ pub fn run(command: Command, leave: impl FnOnce(Leave) + Send + 'static) {
 pub fn flush() {
     let (tx, rx) = channel();
     DISK.post(move || {
+        note("存盘", persist::retry());
         let _ = tx.send(());
     });
     let _ = rx.recv_timeout(FLUSH_TIMEOUT);
