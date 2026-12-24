@@ -1,9 +1,10 @@
 use std::net::{Ipv4Addr, TcpListener};
 use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, Once, OnceLock};
+use std::time::Duration;
 
 use island_agents::{setup, AgentSession, AgentTool, Host, PlannerCall, Server, PORT};
-use island_core::AppSettings;
+use island_core::{AgentAccess, AgentsConfig, AppSettings};
 
 use crate::error::{AppError, AppResult};
 use crate::event::{self, Event};
@@ -12,8 +13,18 @@ use crate::{paths, persist};
 const TOOLS_KEY: &str = "agentTools";
 const EXE: &[u8] = include_bytes!(env!("AGENT_EXE"));
 
-/// 端口被占时为空 下次保存设置再试
+const RETRY_EVERY: Duration = if cfg!(test) {
+    Duration::from_millis(400)
+} else {
+    Duration::from_secs(30)
+};
+
+/// 端口被占时为空
 static SERVER: OnceLock<Server> = OnceLock::new();
+static ACCESS: Mutex<AgentsConfig> = Mutex::new(AgentsConfig {
+    tasks: AgentAccess::Off,
+    alarms: AgentAccess::Off,
+});
 static INSTALLING: Mutex<()> = Mutex::new(());
 
 pub fn server() -> Option<&'static Server> {
@@ -21,22 +32,38 @@ pub fn server() -> Option<&'static Server> {
 }
 
 pub fn sync(settings: &AppSettings) {
-    if let Some(server) = server() {
-        server.set_access(settings.agents);
-    } else if let Some(server) = start(settings) {
-        event::emit(Event::AgentTools(server.tools()));
-        let _ = SERVER.set(server);
+    static START: Once = Once::new();
+    {
+        let mut access = ACCESS.lock().unwrap_or_else(|e| e.into_inner());
+        *access = settings.agents;
+        if let Some(server) = server() {
+            server.set_access(*access);
+        }
+    }
+    START.call_once(|| listen(PORT, start));
+}
+
+fn listen(port: u16, ready: impl FnOnce(TcpListener) + Send + 'static) {
+    let bind = move || TcpListener::bind((Ipv4Addr::LOCALHOST, port));
+    match bind() {
+        Ok(listener) => return ready(listener),
+        Err(e) => eprintln!("[agents] 绑定 127.0.0.1:{port} 失败: {e}"),
+    }
+    let retry = move || loop {
+        std::thread::sleep(RETRY_EVERY);
+        if let Ok(listener) = bind() {
+            return ready(listener);
+        }
+    };
+    if let Err(e) = std::thread::Builder::new()
+        .name("agents-retry".into())
+        .spawn(retry)
+    {
+        eprintln!("[agents] 重试线程启动失败: {e}");
     }
 }
 
-fn start(settings: &AppSettings) -> Option<Server> {
-    let listener = match TcpListener::bind((Ipv4Addr::LOCALHOST, PORT)) {
-        Ok(l) => l,
-        Err(e) => {
-            eprintln!("[agents] 绑定 127.0.0.1:{PORT} 失败: {e}");
-            return None;
-        }
-    };
+fn start(listener: TcpListener) {
     // 复制过提示词的才更新
     if dir().is_ok_and(|d| d.exists()) {
         std::thread::spawn(|| {
@@ -48,7 +75,10 @@ fn start(settings: &AppSettings) -> Option<Server> {
     let known = persist::get(TOOLS_KEY)
         .and_then(|v| serde_json::from_value(v).ok())
         .unwrap_or_default();
-    Some(Server::start(listener, settings.agents, known, Relay))
+    let access = ACCESS.lock().unwrap_or_else(|e| e.into_inner());
+    let server = Server::start(listener, *access, known, Relay);
+    event::emit(Event::AgentTools(server.tools()));
+    let _ = SERVER.set(server);
 }
 
 struct Relay;
@@ -90,4 +120,22 @@ pub fn copy_prompt() -> AppResult<()> {
     }
     let dir = install()?;
     crate::clipboard::write(&setup::prompt(&dir))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc::channel;
+
+    #[test]
+    fn taken_port_is_retried_until_free() {
+        let taken = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = taken.local_addr().unwrap().port();
+        let (tx, rx) = channel();
+        listen(port, move |listener| tx.send(listener).unwrap());
+        assert!(rx.recv_timeout(RETRY_EVERY * 3).is_err());
+        drop(taken);
+        let listener = rx.recv_timeout(RETRY_EVERY * 5).unwrap();
+        assert_eq!(listener.local_addr().unwrap().port(), port);
+    }
 }
