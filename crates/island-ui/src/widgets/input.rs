@@ -31,6 +31,7 @@ pub struct TextInput {
     limit: usize,
     fit: bool,
     cancels: bool,
+    search: bool,
     range: Range<usize>,
     backward: bool,
     marked: Option<Range<usize>>,
@@ -79,6 +80,7 @@ impl TextInput {
             limit: usize::MAX,
             fit: false,
             cancels: false,
+            search: false,
             range: 0..0,
             backward: false,
             marked: None,
@@ -118,6 +120,12 @@ impl TextInput {
     /// Esc 只取消输入 不往外传
     pub fn cancels(mut self) -> Self {
         self.cancels = true;
+        self
+    }
+
+    /// 没拼完的字失焦即弃
+    pub fn search(mut self) -> Self {
+        self.search = true;
         self
     }
 
@@ -390,8 +398,12 @@ impl TextInput {
             }),
             cx.on_blur(&focus, window, |this, window, cx| {
                 if let Some(range) = this.marked.clone() {
-                    let spelled = this.text[range.clone()].to_string();
-                    this.replace(range, &spelled, window, cx);
+                    let spelled = if this.search {
+                        ""
+                    } else {
+                        &this.text[range.clone()]
+                    };
+                    this.replace(range, &spelled.to_string(), window, cx);
                 }
                 this.blink = None;
                 this.selecting = false;

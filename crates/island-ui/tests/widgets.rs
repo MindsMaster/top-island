@@ -134,6 +134,16 @@ fn losing_focus_commits_what_was_being_spelled() {
 }
 
 #[test]
+fn a_search_drops_what_was_being_spelled() {
+    let mut r = form(|i| i.search());
+    commit(&mut r, "地址");
+    compose(&mut r, "wen'jian");
+    r.change(|_, window, cx| window.blur(cx));
+    r.run(32);
+    assert_eq!(text(&mut r), "地址");
+}
+
+#[test]
 fn a_late_result_after_leaving_the_window_is_not_typed_twice() {
     let mut r = form(|i| i);
     compose(&mut r, "di'zhi");

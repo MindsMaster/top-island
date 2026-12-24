@@ -87,7 +87,7 @@ impl Panel {
         })
         .detach();
         let search = cx.new(|cx| {
-            let mut input = TextInput::new(cx).hint(s::clipboard_search);
+            let mut input = TextInput::new(cx).search().hint(s::clipboard_search);
             input.set_text(store.read(cx).model.clipboard.search.clone(), cx);
             input
         });

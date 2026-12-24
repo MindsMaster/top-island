@@ -53,7 +53,12 @@ fn names(city: &WeatherCity, cx: &App) -> [gpui::Div; 2] {
 impl Weather {
     pub(super) fn new(store: Entity<Store>, cx: &mut Context<Self>) -> Self {
         store.update(cx, |store, _| store.model.setup.forget());
-        let input = cx.new(|cx| TextInput::new(cx).limit(40).hint(s::weather_search));
+        let input = cx.new(|cx| {
+            TextInput::new(cx)
+                .search()
+                .limit(40)
+                .hint(s::weather_search)
+        });
         cx.subscribe(&input, |this, _, event, cx| match event {
             InputEvent::Change => this.typed(cx),
             InputEvent::Submit => this.search(cx),
