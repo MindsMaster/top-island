@@ -1,7 +1,7 @@
 use std::cell::{Cell, RefCell};
 
 use windows::core::{Result, BOOL};
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
 };
@@ -283,6 +283,18 @@ pub fn to_screen(hwnd: isize, x: f32, y: f32, width: f32, height: f32) -> Result
         right: at(origin.left, x + width),
         bottom: at(origin.top, y + height),
     })
+}
+
+/// 光标在窗口里的位置
+pub fn pointer(hwnd: isize) -> Option<(f32, f32)> {
+    let (mut origin, mut at) = (RECT::default(), POINT::default());
+    unsafe {
+        GetWindowRect(HWND(hwnd as *mut _), &mut origin).ok()?;
+        GetCursorPos(&mut at).ok()?;
+    }
+    let scale = DPI.get() as f32 / 96.0;
+    let within = |v: i32, base: i32| (v - base) as f32 / scale;
+    Some((within(at.x, origin.left), within(at.y, origin.top)))
 }
 
 pub fn displays() -> Vec<Display> {

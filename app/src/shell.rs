@@ -204,17 +204,24 @@ async fn open(
         let _ = full_tx.send_blocking(on);
     });
 
+    let mut inside = false;
     listen(hover_rx, cx, move |change, cx| {
         overlay::set_click_through(hwnd, !change.interactive);
         let _ = island.update(cx, |i, window, cx| i.set_hovered(change.hover, window, cx));
-        if !change.interactive {
-            // 穿透后窗口收不到鼠标移出
-            let away = PlatformInput::MouseMove(MouseMoveEvent {
-                position: point(px(-1.0), px(-1.0)),
+        // 穿透时窗口收不到鼠标移动
+        let at = match change.interactive {
+            false => Some((-1.0, -1.0)),
+            true if !inside => overlay::pointer(hwnd),
+            true => None,
+        };
+        inside = change.interactive;
+        if let Some((x, y)) = at {
+            let moved = PlatformInput::MouseMove(MouseMoveEvent {
+                position: point(px(x), px(y)),
                 ..Default::default()
             });
             let any: AnyWindowHandle = island.into();
-            let _ = any.update(cx, |_, window, cx| window.dispatch_event(away, cx));
+            let _ = any.update(cx, |_, window, cx| window.dispatch_event(moved, cx));
         }
     });
     listen(outside_rx, cx, move |(), cx| {
