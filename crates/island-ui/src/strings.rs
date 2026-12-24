@@ -53,8 +53,8 @@ strings! {
     weather_air => "空气质量", "Air quality";
     weather_hour(hour) => "{hour}时", "{hour}";
     weather_hours(n) => "{n} 小时", "{n} h";
-    weather_warmer(by) => "明天升温 {by}°", "Tomorrow {by}° warmer";
-    weather_cooler(by) => "明天降温 {by}°", "Tomorrow {by}° cooler";
+    weather_warmer(by) => "明天升温 {by}°", "Up {by}° tomorrow";
+    weather_cooler(by) => "明天降温 {by}°", "Down {by}° tomorrow";
     weather_feels => "体感", "Feels like";
     weather_humidity => "湿度", "Humidity";
     weather_wind => "风力", "Wind";
@@ -284,7 +284,7 @@ codes! {
     85 => "阵雪", "Snow showers";
     86 => "强阵雪", "Heavy snow showers";
     95 => "雷暴", "Thunderstorm";
-    96 => "雷暴伴冰雹", "Thunderstorm with hail";
+    96 => "雷暴伴冰雹", "Thunderstorm, hail";
     99 => "强雷暴伴冰雹", "Severe thunderstorm";
 }
 
@@ -300,5 +300,48 @@ pub fn weekdays(lang: Lang) -> [&'static str; 7] {
     match lang {
         Lang::Zh => ["日", "一", "二", "三", "四", "五", "六"],
         Lang::En => ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"],
+    }
+}
+
+#[cfg(all(test, feature = "headless"))]
+mod tests {
+    use gpui::prelude::*;
+    use gpui::{canvas, div, FontWeight};
+
+    use super::*;
+    use crate::widgets::{rig::Rig, weighed_width};
+    use crate::Look;
+
+    #[test]
+    fn weather_words_fit_the_left_column() {
+        for lang in [Lang::Zh, Lang::En] {
+            let look = Look { lang, light: false };
+            let mut texts: Vec<_> = (0..100)
+                .map(|code| (weather_code(lang, code).into(), FontWeight::SEMIBOLD))
+                .collect();
+            for by in [5, 8, 10, 20] {
+                texts.push((weather_warmer(lang, by), FontWeight::MEDIUM));
+                texts.push((weather_cooler(lang, by), FontWeight::MEDIUM));
+            }
+            Rig::new(
+                look,
+                1.0,
+                (400.0, 100.0),
+                |_, _| (),
+                move |_, _, _| {
+                    let texts = texts.clone();
+                    div().child(canvas(
+                        move |_, window, _| {
+                            for (text, weight) in &texts {
+                                let wide = weighed_width(text, *weight, window);
+                                assert!(wide <= 136.0, "{text} {wide}");
+                            }
+                        },
+                        |_, _, _, _| {},
+                    ))
+                },
+            )
+            .unwrap();
+        }
     }
 }
