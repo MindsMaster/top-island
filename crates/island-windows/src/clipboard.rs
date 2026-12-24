@@ -109,6 +109,20 @@ pub fn write_text(text: &str) -> Result<()> {
     Ok(())
 }
 
+pub fn read_dword(format: u32) -> Result<u32> {
+    let _guard = open_clipboard()?;
+    let handle =
+        unsafe { GetClipboardData(format) }.map_err(|e| WinError::api("读剪贴板标记", e))?;
+    let hglobal = HGLOBAL(handle.0);
+    let ptr = unsafe { GlobalLock(hglobal) }.cast::<u32>();
+    if ptr.is_null() {
+        return Err(WinError::api("读剪贴板标记", "GlobalLock 返回空指针"));
+    }
+    let value = unsafe { (GlobalSize(hglobal) >= size_of::<u32>()).then(|| ptr.read_unaligned()) };
+    let _ = unsafe { GlobalUnlock(hglobal) };
+    value.ok_or_else(|| WinError::api("读剪贴板标记", "不足 4 字节"))
+}
+
 /// 内容每变一次递增
 pub fn sequence() -> u32 {
     unsafe { GetClipboardSequenceNumber() }

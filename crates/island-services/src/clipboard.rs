@@ -1,14 +1,8 @@
 use std::sync::{Mutex, MutexGuard};
-use std::time::Duration;
 
 use island_state::message::Clip;
 use windows::core::{w, PCWSTR};
-use windows::Win32::Foundation::HGLOBAL;
-use windows::Win32::System::DataExchange::{
-    CloseClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
-    RegisterClipboardFormatW,
-};
-use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+use windows::Win32::System::DataExchange::{IsClipboardFormatAvailable, RegisterClipboardFormatW};
 
 use crate::error::{AppError, AppResult};
 use crate::event::{self, Event};
@@ -75,29 +69,8 @@ fn is_secret() -> bool {
     };
     present(w!("ExcludeClipboardContentFromMonitorProcessing")).is_some()
         || present(w!("Clipboard Viewer Ignore")).is_some()
-        || present(w!("CanIncludeInClipboardHistory")).is_some_and(|f| read_dword(f) != Some(1))
-}
-
-fn read_dword(format: u32) -> Option<u32> {
-    unsafe {
-        if !(0..5).any(|_| {
-            OpenClipboard(None).is_ok() || {
-                std::thread::sleep(Duration::from_millis(10));
-                false
-            }
-        }) {
-            return None;
-        }
-        let value = GetClipboardData(format).ok().and_then(|handle| {
-            let memory = HGLOBAL(handle.0);
-            let ptr = GlobalLock(memory).cast::<u32>();
-            let value = (!ptr.is_null() && GlobalSize(memory) >= 4).then(|| ptr.read_unaligned());
-            let _ = GlobalUnlock(memory);
-            value
-        });
-        let _ = CloseClipboard();
-        value
-    }
+        || present(w!("CanIncludeInClipboardHistory"))
+            .is_some_and(|f| !matches!(island_windows::clipboard::read_dword(f), Ok(1)))
 }
 
 #[cfg(test)]
