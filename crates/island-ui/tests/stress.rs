@@ -463,10 +463,10 @@ impl Hand {
                 format!("藏起后还露着 {pill:?}")
             });
             self.check(hot.interactive == Some(vec![]), || "藏起后仍可点".into());
-        } else if ringing {
-            self.check(hot.interactive.is_none(), || "响铃时应整窗可点".into());
-            self.check(pill.top() == px(10.0), || format!("响铃没露出 {pill:?}"));
         } else {
+            self.check(!ringing || pill.top() == px(10.0), || {
+                format!("响铃没露出 {pill:?}")
+            });
             let mut want = vec![pill];
             if mode == Mode::Large {
                 want.insert(0, self.s.bounds("dock"));

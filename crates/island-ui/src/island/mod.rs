@@ -602,7 +602,6 @@ impl Island {
             };
         }
         let held = self.pressed || self.drag.is_some();
-        let whole = held || model.alarms.ringing.is_some();
         let low = TOP + DROP + PAGE.1;
         let (parts, hover) = if open {
             let dock = centered(DOCK.0, TOP, TOP + DOCK.1);
@@ -619,7 +618,7 @@ impl Island {
             (vec![pill], centered(reach, 0.0, TOP + CAP))
         };
         Hot {
-            interactive: (!whole).then_some(parts),
+            interactive: (!held).then_some(parts),
             hover,
             open,
         }

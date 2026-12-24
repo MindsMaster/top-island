@@ -423,3 +423,13 @@ fn nothing_redraws_while_still() {
         assert!(!s.wants_frame(), "{name}");
     }
 }
+
+#[test]
+fn only_the_ringing_bar_takes_clicks() {
+    let mut s = stage(json!([]));
+    begin(&mut s, 1);
+    s.run(60_000);
+    assert!(s.find("stop").is_some());
+    let bar = s.bounds("pill");
+    assert_eq!(s.hot().interactive, Some(vec![bar]));
+}
