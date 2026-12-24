@@ -608,3 +608,20 @@ fn a_title_as_tall_as_its_lines() {
     s.settle();
     assert_eq!(s.bounds("hero").size.height, one + px(28.0));
 }
+
+#[test]
+fn a_title_shrinks_only_when_two_lines_cannot_hold_it() {
+    let mut s = opened(vec![work()]);
+    let one = s.bounds("hero").size.height;
+    for (text, more) in [
+        ("修复登录之后偶尔会跳回首页的问题并且补上测试", 16.8),
+        ("Tidy up the release checklist", 28.0),
+    ] {
+        let mut long = work();
+        long.stages[1] = text.into();
+        send(&mut s, vec![long]);
+        s.settle();
+        let grown = f32::from(s.bounds("hero").size.height - one);
+        assert!((grown - more).abs() < 0.5, "{text} {grown}");
+    }
+}

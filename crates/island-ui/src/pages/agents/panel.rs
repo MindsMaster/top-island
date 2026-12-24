@@ -24,7 +24,6 @@ const PAD: f32 = 12.0;
 /// 首行 标题下 进度条连下距 末行
 const REST: f32 = 18.6 + 12.6 + 14.0 + 18.0;
 const ROW: f32 = 28.0;
-const LONG: usize = 22;
 /// 清单的宽 有别的行时让给左边
 const STEPS: (f32, f32) = (206.0, 170.0);
 
@@ -251,34 +250,41 @@ fn small() -> Div {
 }
 
 impl Title {
-    fn new(text: &str, wide: f32, alone: bool) -> Self {
-        let long = text.chars().count() > LONG;
-        let (size, line) = if long { (16.0, 22.4) } else { (20.0, 28.0) };
-        let most = if long && alone { 3 } else { 2 };
-        Self {
-            size,
-            line,
-            most,
+    fn fit(text: &str, wide: f32, alone: bool, window: &Window) -> (Self, SharedString) {
+        let large = Self {
+            size: 20.0,
+            line: 28.0,
+            most: 2,
             wide,
+        };
+        let lines = wrap(text, large.most, |line| large.holds(line, window));
+        if lines.split('\n').all(|line| large.holds(line, window)) {
+            return (large, lines);
         }
+        let small = Self {
+            size: 16.0,
+            line: 22.4,
+            most: if alone { 3 } else { 2 },
+            wide,
+        };
+        let lines = wrap(text, small.most, |line| small.holds(line, window));
+        (small, lines)
     }
 
-    fn wrap(self, text: &str, window: &Window) -> SharedString {
+    fn holds(self, line: &str, window: &Window) -> bool {
         let mut font = ui_font();
         font.weight = FontWeight::SEMIBOLD;
-        wrap(text, self.most, |line| {
-            let run = TextRun {
-                len: line.len(),
-                font: font.clone(),
-                color: gpui::black(),
-                background_color: None,
-                underline: None,
-                strikethrough: None,
-            };
-            let (line, size) = (SharedString::from(line.to_owned()), px(self.size));
-            let line = window.text_system().shape_line(line, size, &[run], None);
-            line.width() <= px(self.wide)
-        })
+        let run = TextRun {
+            len: line.len(),
+            font,
+            color: gpui::black(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let (line, size) = (SharedString::from(line.to_owned()), px(self.size));
+        let line = window.text_system().shape_line(line, size, &[run], None);
+        line.width() <= px(self.wide)
     }
 
     /// 整块按字号一起缩放 换行处不变
@@ -346,8 +352,7 @@ impl Render for Panel {
         let steps = one.stages.len() > 1;
         let side = if count > 0 { STEPS.1 } else { STEPS.0 };
         let wide = if steps { BODY.0 - GAP - side } else { BODY.0 };
-        let title = Title::new(&hero.text, wide - PAD * 2.0, count == 0);
-        let text = title.wrap(&hero.text, window);
+        let (title, text) = Title::fit(&hero.text, wide - PAD * 2.0, count == 0, window);
         let title_h = title.line * text.split('\n').count() as f32;
         let (tall, rest) = match count {
             0 => (ROW, 0.0),
