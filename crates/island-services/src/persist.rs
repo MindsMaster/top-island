@@ -129,10 +129,14 @@ pub(crate) fn retry() -> AppResult<()> {
 /// 此后不再存盘 须随即重启
 pub fn clear() -> AppResult<()> {
     let mut guard = lock();
-    guard.clear();
-    flush(&guard)?;
     let bak = store().path.with_file_name("store.json.bak");
-    crate::paths::remove(&bak)?;
+    let done = flush(&serde_json::Map::new()).and_then(|()| crate::paths::remove(&bak));
+    if done.is_err() {
+        // 盘上可能已是空表
+        let _ = save(&guard);
+        return done;
+    }
+    guard.clear();
     let _ = std::fs::remove_dir_all(store().path.with_file_name("watchdog"));
     // 文件名见 app 的 logfile.rs
     let log = std::env::temp_dir().join("top-island.log");
