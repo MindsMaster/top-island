@@ -10,6 +10,8 @@ pub const KEY: &str = "tasks";
 pub const VIEW_KEY: &str = "calendarView";
 
 const HOUR: SignedDuration = SignedDuration::from_hours(1);
+/// 小幅校时不算回拨
+const DRIFT: SignedDuration = SignedDuration::from_mins(1);
 const ALL_DAY_HOUR: i8 = 9;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -139,6 +141,7 @@ pub struct Tasks {
     pub draft: String,
     /// 先到点的先显示
     due: Vec<String>,
+    checked: Timestamp,
 }
 
 impl Tasks {
@@ -148,6 +151,7 @@ impl Tasks {
             week: view.is_some_and(|v| v == "week"),
             draft: String::new(),
             due: Vec::new(),
+            checked: Timestamp::default(),
         }
     }
 
@@ -277,6 +281,16 @@ impl Tasks {
 
     pub fn tick(&mut self, now: &ZonedDateTime, out: &mut Vec<Command>) {
         let (tz, now) = (now.time_zone(), now.timestamp());
+        let last = std::mem::replace(&mut self.checked, now);
+        let mut rearmed = false;
+        if last.duration_since(now) > DRIFT {
+            for task in self.list.iter_mut().filter(|t| t.notified) {
+                if task.span(tz).is_some_and(|(start, _)| now < start) {
+                    task.notified = false;
+                    rearmed = true;
+                }
+            }
+        }
         let list = &self.list;
         self.due.retain(|id| {
             let task = list.iter().find(|t| t.id == *id);
@@ -293,7 +307,7 @@ impl Tasks {
             }
         }
         // 触发才落盘 过期不写
-        if !fresh.is_empty() {
+        if rearmed || !fresh.is_empty() {
             fresh.sort_by_key(|(start, _)| *start);
             self.due.extend(fresh.into_iter().map(|(_, id)| id));
             self.save(out);
@@ -711,5 +725,35 @@ mod tests {
         list[0].notified = false;
         tasks.replace(list, &mut vec![]);
         assert_eq!(reminded(&tasks), None);
+    }
+
+    #[test]
+    fn a_clock_that_jumped_ahead_and_back_reminds_again() {
+        let mut tasks = Tasks::default();
+        let now = at("2026-12-23T08:00");
+        due(&mut tasks, "今天", "2026-12-23T09:00", &now);
+        due(&mut tasks, "明天", "2026-12-24T08:30", &now);
+        tasks.tick(&now, &mut vec![]);
+        tasks.tick(&at("2026-12-24T09:00"), &mut vec![]);
+        assert_eq!(reminded(&tasks), Some("明天"));
+        let mut out = vec![];
+        tasks.tick(&at("2026-12-23T08:01"), &mut out);
+        assert_eq!((reminded(&tasks), out.len()), (None, 1));
+        tasks.tick(&at("2026-12-23T09:00"), &mut out);
+        assert_eq!(reminded(&tasks), Some("今天"));
+        tasks.tick(&at("2026-12-24T08:30"), &mut out);
+        assert_eq!(reminded(&tasks), Some("明天"));
+    }
+
+    #[test]
+    fn a_small_correction_or_a_new_time_zone_does_not_repeat_the_reminder() {
+        let mut tasks = Tasks::default();
+        let now = at("2026-12-23T09:00");
+        due(&mut tasks, "a", "2026-12-23T09:00", &now);
+        tasks.tick(&now, &mut vec![]);
+        let mut out = vec![];
+        tasks.tick(&at("2026-12-23T08:59:58"), &mut out);
+        tasks.tick(&zoned("2026-12-22T20:05", "America/New_York"), &mut out);
+        assert!(out.is_empty() && tasks.list[0].notified);
     }
 }
