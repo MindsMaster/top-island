@@ -1,10 +1,10 @@
 use std::fs::File;
-use std::io::Read;
+use std::io::{ErrorKind, Read};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU8, Ordering};
-use std::sync::{Condvar, Mutex, Once, OnceLock};
+use std::sync::{Condvar, Mutex, Once};
 use std::time::Duration;
 
 use windows::core::PWSTR;
@@ -40,7 +40,7 @@ pub struct Target {
     /// 代理优先转发到它 否则直转 System32
     pub backup: Option<&'static str>,
     pub staged: &'static str,
-    /// 记代理 hash 区分外来
+    /// 记代理 hash 认出旧版
     pub marker: &'static str,
     /// build.rs 嵌入 未构建为空
     pub payload: &'static [u8],
@@ -109,7 +109,6 @@ pub struct Deployer {
     last_restart_ms: AtomicI64,
     restart_attempts: AtomicU32,
     executor: Once,
-    hash: OnceLock<String>,
 }
 
 impl Deployer {
@@ -123,7 +122,6 @@ impl Deployer {
             last_restart_ms: AtomicI64::new(0),
             restart_attempts: AtomicU32::new(0),
             executor: Once::new(),
-            hash: OnceLock::new(),
         }
     }
 
@@ -135,8 +133,11 @@ impl Deployer {
         self.block.store(b as u8, Ordering::Relaxed);
     }
 
-    fn our_hash(&self) -> &str {
-        self.hash.get_or_init(|| content_hash(self.target.payload))
+    fn write_marker(&self, dir: &Path) {
+        let _ = std::fs::write(
+            dir.join(self.target.marker),
+            content_hash(self.target.payload),
+        );
     }
 
     /// 并发会双杀 部署走单线程
@@ -212,7 +213,14 @@ impl Deployer {
             return false;
         };
 
-        match self.classify(&dir) {
+        let class = match self.classify(&dir) {
+            Ok(class) => class,
+            Err(e) => {
+                eprintln!("[{tag}] 读取 {} 失败: {e}", self.target.proxy);
+                return false;
+            }
+        };
+        match class {
             DeployClass::Foreign => {
                 eprintln!("[{tag}] 目录已存在非本应用的 {}，不覆盖", self.target.proxy);
                 self.set_block(Block::Conflict);
@@ -308,7 +316,7 @@ impl Deployer {
 
         let swapped = swap_in(&staged, &proxy);
         if swapped {
-            let _ = std::fs::write(dir.join(self.target.marker), self.our_hash());
+            self.write_marker(dir);
         } else {
             eprintln!("[{tag}] 替换代理失败");
             self.set_block(Block::Failed);
@@ -323,8 +331,13 @@ impl Deployer {
         };
         let staged = dir.join(self.target.staged);
         let _ = std::fs::remove_file(&staged);
-        if self.classify(&dir) == DeployClass::Foreign {
-            return;
+        match self.classify(&dir) {
+            Ok(DeployClass::Foreign) => return,
+            Ok(_) => {}
+            Err(e) => {
+                eprintln!("[{}] 清除代理失败: {e}", self.target.tag);
+                return;
+            }
         }
         let proxy = dir.join(self.target.proxy);
         // 已加载的 DLL 只能改名
@@ -368,7 +381,8 @@ impl Deployer {
         let dir = self.dir(running.as_ref());
         let (proxy_ours, proxy_mtime) = match &dir {
             Some(d) => (
-                self.classify(d) == DeployClass::OursCurrent,
+                self.classify(d)
+                    .is_ok_and(|c| c == DeployClass::OursCurrent),
                 file_mtime_ms(&d.join(self.target.proxy)).unwrap_or(i64::MAX),
             ),
             None => (false, i64::MAX),
@@ -445,7 +459,7 @@ impl Deployer {
         )) {
             return false;
         }
-        let _ = std::fs::write(dir.join(self.target.marker), self.our_hash());
+        self.write_marker(dir);
         true
     }
 
@@ -518,15 +532,21 @@ impl Deployer {
         }
     }
 
-    fn classify(&self, dir: &Path) -> DeployClass {
-        if !dir.join(self.target.proxy).exists() {
-            return DeployClass::Absent;
+    fn classify(&self, dir: &Path) -> std::io::Result<DeployClass> {
+        let proxy = match std::fs::read(dir.join(self.target.proxy)) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(DeployClass::Absent),
+            Err(e) => return Err(e),
+        };
+        if proxy == self.target.payload {
+            return Ok(DeployClass::OursCurrent);
         }
-        match std::fs::read_to_string(dir.join(self.target.marker)) {
-            Ok(marker) if marker.trim() == self.our_hash() => DeployClass::OursCurrent,
-            Ok(_) => DeployClass::OursStale,
-            Err(_) => DeployClass::Foreign,
-        }
+        Ok(
+            match std::fs::read_to_string(dir.join(self.target.marker)) {
+                Ok(marker) if marker.trim() == content_hash(&proxy) => DeployClass::OursStale,
+                _ => DeployClass::Foreign,
+            },
+        )
     }
 
     /// 子进程同名 取最老
@@ -895,7 +915,16 @@ mod tests {
         assert!(dir.join("version.dll").exists());
 
         assert!(deployer.write_proxy(&dir));
+        assert_eq!(deployer.classify(&dir).unwrap(), DeployClass::OursCurrent);
         std::fs::write(dir.join("version_original.dll"), "system").unwrap();
+        std::fs::write(dir.join("version.dll"), "other").unwrap();
+        assert_eq!(deployer.classify(&dir).unwrap(), DeployClass::Foreign);
+        deployer.revert();
+        assert_eq!(std::fs::read(dir.join("version.dll")).unwrap(), b"other");
+
+        std::fs::write(dir.join("version.dll"), "older").unwrap();
+        std::fs::write(dir.join("version.dll.topisland"), content_hash(b"older")).unwrap();
+        assert_eq!(deployer.classify(&dir).unwrap(), DeployClass::OursStale);
         std::fs::write(dir.join("version.dll.new"), "next").unwrap();
         deployer.revert();
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
