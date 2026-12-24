@@ -341,13 +341,13 @@ impl Clipboard {
     }
 
     pub fn remove(&mut self, id: &str, out: &mut Vec<Command>) {
+        let gone = self.history.iter().find(|h| h.id == id);
+        let gone = gone.map(|h| Command::Uncopy(h.text.clone()));
         self.history.retain(|h| h.id != id);
         self.pinned.retain(|p| p != id);
         self.save(out);
         self.save_pinned(out);
-        if self.history.is_empty() {
-            out.push(Command::Copy(String::new()));
-        }
+        out.extend(gone);
     }
 
     pub fn clear(&mut self, out: &mut Vec<Command>) {
@@ -607,18 +607,24 @@ mod tests {
     }
 
     #[test]
-    fn emptying_the_history_empties_the_clipboard() {
+    fn deleting_one_takes_it_off_the_clipboard() {
         let mut c = loaded();
         let mut out = Vec::new();
-        c.remove("mfx1abcq2", &mut out);
         c.remove("mfx1abcq3", &mut out);
         assert_eq!(c.pinned, ["gone"]);
+        assert_eq!(out.last(), Some(&Command::Uncopy("hi".into())));
+        for id in ["mfx1abcq2", "mfx1abcq4"] {
+            c.remove(id, &mut out);
+        }
+        assert!(c.history.is_empty());
         assert!(!out.contains(&Command::Copy(String::new())));
-        c.remove("mfx1abcq4", &mut out);
-        assert_eq!(out.last(), Some(&Command::Copy(String::new())));
+    }
+
+    #[test]
+    fn emptying_the_history_empties_the_clipboard() {
         let mut c = loaded();
         c.search = "h".into();
-        out.clear();
+        let mut out = Vec::new();
         c.clear(&mut out);
         assert!(c.listed().is_empty() && c.search.is_empty());
         assert_eq!(

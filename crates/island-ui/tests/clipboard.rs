@@ -195,11 +195,11 @@ fn deleting_quickly_under_a_still_mouse_takes_one_each() {
 }
 
 #[test]
-fn deleting_the_last_one_or_clearing_empties_the_clipboard() {
+fn deleting_takes_one_off_the_clipboard_and_clearing_empties_it() {
     let mut s = stage();
     fill(&mut s, vec!["一条".into()]);
     tap(&mut s, "clip-0", "delete-0");
-    assert!(s.sent().contains(&Command::Copy(String::new())));
+    assert!(s.sent().contains(&Command::Uncopy("一条".into())));
     s.settle();
     assert!(s.find("clip-0").is_none() && s.find("clear").is_none());
     assert!(!s.wants_frame());

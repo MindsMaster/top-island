@@ -168,6 +168,10 @@ pub fn run(command: Command, leave: impl FnOnce(Leave) + Send + 'static) {
             let text = text.clone();
             CLIPBOARD.attempt(command, move || clipboard::write(&text));
         }
+        Command::Uncopy(ref text) => {
+            let text = text.clone();
+            CLIPBOARD.attempt(command, move || clipboard::forget(&text));
+        }
         Command::CopyAgentPrompt => CLIPBOARD.attempt(command, agents::copy_prompt),
         Command::ReadClipboard => CLIPBOARD.post(clipboard::read),
         Command::Weather(city, lang) => WEATHER.post(move || {

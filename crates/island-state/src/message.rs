@@ -54,6 +54,8 @@ pub enum Command {
         kind: String,
     },
     Copy(String),
+    /// 系统剪贴板里还是它才清空
+    Uncopy(String),
     ReadClipboard,
     OpenUrl(String),
     /// None 走自动定位
