@@ -87,10 +87,7 @@ fn is_self_session(app_id: &str) -> bool {
         return false;
     }
     let id = app_id.to_lowercase();
-    id.contains("topisland")
-        || id.contains("top-island")
-        || id.contains("island-app")
-        || id.contains("electron.exe")
+    id.contains("topisland") || id.contains("top-island") || id.contains("island-app")
 }
 
 fn now_1601_100ns() -> i64 {
