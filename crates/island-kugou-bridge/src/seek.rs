@@ -69,7 +69,7 @@ unsafe fn click(target_ms: i64) {
     let slider = SLIDERS
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .play_slider(POSITION_MS.load(Ordering::Relaxed));
+        .seekable(POSITION_MS.load(Ordering::Relaxed));
     let Some((this, max)) = slider else {
         return;
     };
@@ -86,8 +86,13 @@ unsafe fn click(target_ms: i64) {
         (api.mouse_down)(this, WM_LBUTTONDOWN, MK_LBUTTON, lparam(x, y), &mut result);
         (api.mouse_up)(this, WM_LBUTTONUP, 0, lparam(x, y), &mut result);
     }
-    // 暂停时无进度回调 先行回写
-    POSITION_MS.store(i64::from(target) * TICK_MS, Ordering::Relaxed);
+    // 暂停时两处回调都不来 先行回写
+    let position_ms = i64::from(target) * TICK_MS;
+    POSITION_MS.store(position_ms, Ordering::Relaxed);
+    SLIDERS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .set_pos(this as usize, target, position_ms);
 }
 
 /// 越界坐标按两端算 单调不减

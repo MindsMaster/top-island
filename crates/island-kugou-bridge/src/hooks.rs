@@ -66,10 +66,11 @@ unsafe extern "system" fn hook_set_pos(this: *mut c_void, pos: i32) {
         unsafe { d.call(this, pos) };
     }
     UI_THREAD.store(unsafe { GetCurrentThreadId() }, Ordering::Release);
-    SLIDERS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .set_pos(this as usize, pos);
+    SLIDERS.lock().unwrap_or_else(|e| e.into_inner()).set_pos(
+        this as usize,
+        pos,
+        POSITION_MS.load(Ordering::Relaxed),
+    );
 }
 
 /// 在界面线程 对象由参数持有 须在转调前读

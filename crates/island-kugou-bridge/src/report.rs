@@ -41,10 +41,11 @@ fn sample(now_ms: i64) -> Option<Sample> {
         return None;
     }
     let position_ms = POSITION_MS.load(Ordering::Relaxed);
-    let duration_ms = SLIDERS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .duration_ms(position_ms);
+    let duration_ms = {
+        let mut sliders = SLIDERS.lock().unwrap_or_else(|e| e.into_inner());
+        sliders.observe(position_ms);
+        sliders.duration_ms()
+    };
     Some(Sample {
         position_ms,
         anchor_epoch_ms: tick,
