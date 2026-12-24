@@ -39,7 +39,7 @@ fn ring(s: &mut Stage) {
     s.data(|store, cx| {
         store.act(cx, |model, now, _| {
             model.alarms.set_minutes(1);
-            model.alarms.start(now);
+            model.alarms.start(now.mono);
         });
     });
     s.cx.background_executor()
@@ -258,11 +258,9 @@ fn alert_buttons_wait_a_moment_after_appearing() {
             for name in ["stop", "snooze"] {
                 let mut s = fresh();
                 s.data(|store, cx| {
-                    let start = store
-                        .now(cx)
-                        .saturating_sub(jiff::SignedDuration::from_secs(61));
+                    let start = store.now(cx).mono + -61_000;
                     store.model.alarms.set_minutes(1);
-                    store.model.alarms.start(&start);
+                    store.model.alarms.start(start);
                     store.wake(cx);
                 });
                 press(&mut s, name);
@@ -376,12 +374,11 @@ fn capsule_content_glides_when_its_width_changes() {
         |s| {
             s.data(|store, cx| {
                 store.act(cx, |m, now, out| {
-                    let now = now.timestamp().as_millisecond();
                     m.music.seek(36_600, now, out);
                 });
             });
         },
-        |s| s.data(|store, cx| store.act(cx, |m, now, _| m.alarms.start(now))),
+        |s| s.data(|store, cx| store.act(cx, |m, now, _| m.alarms.start(now.mono))),
     ];
     for (i, change) in changes.into_iter().enumerate() {
         let mut s = Stage::full(DARK, 1.0).unwrap();
@@ -468,7 +465,7 @@ fn flying_text_uses_few_sizes() {
                     m.music = Default::default();
                 }
                 if page == Page::Alarm {
-                    m.alarms.start(now);
+                    m.alarms.start(now.mono);
                 }
             });
             if page != Page::Agents {

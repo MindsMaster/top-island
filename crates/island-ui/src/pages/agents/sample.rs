@@ -1,6 +1,10 @@
+use std::time::Duration;
+
 use gpui::Context;
 use island_agents::hub::{Count, Phase};
 use island_agents::AgentSession;
+use island_state::Now;
+use jiff::ToSpan;
 
 use crate::Store;
 
@@ -62,12 +66,12 @@ pub fn more() -> Vec<AgentSession> {
 }
 
 pub fn show(store: &mut Store, list: Vec<AgentSession>, minutes: i64, cx: &mut Context<Store>) {
-    let now = store.ms(cx);
+    let ms = store.ms(cx);
     let list: Vec<_> = list
         .into_iter()
         .map(|s| AgentSession {
-            updated_at: now - s.id as i64,
-            active_at: now - s.id as i64,
+            updated_at: ms - s.id as i64,
+            active_at: ms - s.id as i64,
             ..s
         })
         .collect();
@@ -82,14 +86,19 @@ pub fn show(store: &mut Store, list: Vec<AgentSession>, minutes: i64, cx: &mut C
         list.iter().map(first).collect::<Vec<_>>()
     };
     let (turn, begun) = (first(&[]), first(&["读取代码", "开始"]));
-    store.act(cx, |model, _, _| {
-        let begin = now - minutes * 60_000;
+    store.act(cx, |model, now, _| {
+        let ago = |minutes: i64| Now {
+            wall: now.wall.saturating_sub(minutes.minutes()),
+            mono: now.mono + -minutes * 60_000,
+            awake: now.awake - Duration::from_secs(minutes as u64 * 60),
+        };
+        let begin = &ago(minutes);
         model.agents.set_sessions(Vec::new(), begin);
         model.agents.set_sessions(turn, begin);
         model.agents.set_sessions(begun, begin);
         model.agents.set_sessions(list.clone(), begin);
-        for minute in 1..=minutes {
-            model.agents.tick(begin + minute * 60_000);
+        for minute in (0..minutes).rev() {
+            model.agents.tick(&ago(minute));
         }
         model.agents.set_sessions(list, now);
         model.agents.tick(now);

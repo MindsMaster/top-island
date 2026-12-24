@@ -240,7 +240,7 @@ impl Hand {
         self.s.data(|store, cx| {
             store.act(cx, |model, now, out| {
                 let mut list = model.tasks.list.clone();
-                let due = now.strftime("%Y-%m-%dT%H:%M:00").to_string();
+                let due = now.wall.strftime("%Y-%m-%dT%H:%M:00").to_string();
                 let task = json!({ "id": id, "text": "到点的待办", "due_time": due });
                 list.push(serde_json::from_value(task).unwrap());
                 model.tasks.replace(list, out);
@@ -255,8 +255,7 @@ impl Hand {
         self.s.data(|store, cx| {
             store.act(cx, |model, now, out| {
                 model.alarms.set_minutes(1);
-                let start = now.saturating_sub(jiff::SignedDuration::from_secs(61));
-                model.alarms.start(&start);
+                model.alarms.start(now.mono + -61_000);
                 model.tick(now, out);
             });
         });
@@ -312,7 +311,7 @@ impl Hand {
                             model.alarms.cancel();
                         } else {
                             model.alarms.set_minutes(3);
-                            model.alarms.start(now);
+                            model.alarms.start(now.mono);
                         }
                     });
                 });

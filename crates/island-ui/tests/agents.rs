@@ -591,7 +591,7 @@ fn undo_keeps_away_from_the_companion_dots() {
     s.settle();
     assert_eq!(s.bounds("pill").right() - s.bounds("undo").right(), px(4.0));
     s.data(|store, cx| {
-        store.act(cx, |model, now, _| model.alarms.start(now));
+        store.act(cx, |model, now, _| model.alarms.start(now.mono));
     });
     s.settle();
     let gap = s.bounds("companion-0").left() - s.bounds("undo").right();

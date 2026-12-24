@@ -75,7 +75,7 @@ fn begin(s: &mut Stage, minutes: u32) {
     s.data(|store, cx| {
         store.act(cx, |model, now, _| {
             model.alarms.set_minutes(minutes);
-            model.alarms.start(now);
+            model.alarms.start(now.mono);
         });
     });
     s.settle();

@@ -5,6 +5,7 @@ use jiff::Timestamp;
 use serde_json::Value;
 
 use crate::message::{Command, Lang, WeatherData, WeatherReply};
+use crate::{Mono, Now};
 
 const REFRESH_MS: i64 = 600_000;
 const RETRY_MS: i64 = 30_000;
@@ -259,11 +260,11 @@ pub struct Weather {
     /// 现有数据所属的城市
     owner: Option<String>,
     lang: Lang,
-    due: i64,
+    due: Mono,
 }
 
 impl Weather {
-    pub fn new(config: &WeatherConfig, lang: Lang, now: i64, out: &mut Vec<Command>) -> Self {
+    pub fn new(config: &WeatherConfig, lang: Lang, now: Mono, out: &mut Vec<Command>) -> Self {
         let mut weather = Self {
             city: String::new(),
             located: String::new(),
@@ -305,12 +306,12 @@ impl Weather {
         self.target.as_ref().map(|c| c.id.clone())
     }
 
-    pub fn next(&self) -> i64 {
+    pub fn next(&self) -> Mono {
         self.due
     }
 
-    pub fn tick(&mut self, now: i64, out: &mut Vec<Command>) {
-        if !(self.due - REFRESH_MS..self.due).contains(&now) {
+    pub fn tick(&mut self, now: Mono, out: &mut Vec<Command>) {
+        if now >= self.due {
             self.due = now + REFRESH_MS;
             self.fetch(out);
         }
@@ -331,13 +332,13 @@ impl Weather {
         ));
     }
 
-    pub fn take(&mut self, reply: WeatherReply, now: i64, out: &mut Vec<Command>) {
+    pub fn take(&mut self, reply: WeatherReply, now: &Now, out: &mut Vec<Command>) {
         self.loading = false;
         if !reply.located.is_empty() {
             self.located = reply.located;
         }
         self.failed = match &reply.data {
-            WeatherData::Msn(data) => self.read_msn(data, now).is_none(),
+            WeatherData::Msn(data) => self.read_msn(data, now.ms()).is_none(),
             WeatherData::Basic(data) => {
                 self.read_basic(data);
                 false
@@ -345,10 +346,10 @@ impl Weather {
             WeatherData::Failed => true,
         };
         if self.failed {
-            self.due = now + (RETRY_MS << self.failures.min(5)).min(REFRESH_MS);
+            self.due = now.mono + (RETRY_MS << self.failures.min(5)).min(REFRESH_MS);
             self.failures += 1;
         } else {
-            self.due = now + REFRESH_MS;
+            self.due = now.mono + REFRESH_MS;
             self.failures = 0;
             self.owner = self.asked.take();
             self.city = reply.city;
@@ -463,6 +464,7 @@ impl Weather {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::time::at;
     use serde_json::json;
 
     #[test]
@@ -668,7 +670,7 @@ mod tests {
 
     fn start(config: &WeatherConfig) -> Weather {
         let mut out = Vec::new();
-        let weather = Weather::new(config, Lang::Zh, now(), &mut out);
+        let weather = Weather::new(config, Lang::Zh, Mono(now()), &mut out);
         let target = active_city(config).cloned().map(Box::new);
         assert_eq!(out, [Command::Weather(target, Lang::Zh)]);
         weather
@@ -691,7 +693,7 @@ mod tests {
         assert!(w.is_night(5) && !w.is_night(6) && !w.is_night(17) && w.is_night(18));
         let mut full = reply(WeatherData::Msn(msn()));
         full.located = "萧山".into();
-        w.take(full, now(), &mut Vec::new());
+        w.take(full, &at(now()), &mut Vec::new());
         assert_eq!((w.city.as_str(), w.located.as_str()), ("杭州", "萧山"));
         assert_eq!((w.temp, w.hi, w.lo), (Some(25), Some(26), Some(9)));
         assert_eq!(w.desc(), Desc::Cap("多云"));
@@ -718,7 +720,7 @@ mod tests {
         let bare = json!({ "responses": [{ "weather": [{ "current": {
             "temp": 3, "cap": "Clear", "symbol": "d000", "windSpd": 11.6, "uv": 1
         } }] }] });
-        w.take(reply(WeatherData::Msn(bare)), now(), &mut Vec::new());
+        w.take(reply(WeatherData::Msn(bare)), &at(now()), &mut Vec::new());
         assert_eq!((w.temp, w.hi), (Some(3), None));
         assert_eq!(
             (w.detail.wind.as_str(), w.detail.uv.as_str()),
@@ -741,12 +743,16 @@ mod tests {
     #[test]
     fn basic_reply_clears_the_detail() {
         let mut w = start(&config(true, "auto"));
-        w.take(reply(WeatherData::Msn(msn())), now(), &mut Vec::new());
+        w.take(reply(WeatherData::Msn(msn())), &at(now()), &mut Vec::new());
         let basic = json!({
             "current": { "temperature_2m": -2.5, "weather_code": 71, "is_day": 1 },
             "daily": { "temperature_2m_max": [1.2], "temperature_2m_min": [-7.7] }
         });
-        w.take(reply(WeatherData::Basic(basic)), now(), &mut Vec::new());
+        w.take(
+            reply(WeatherData::Basic(basic)),
+            &at(now()),
+            &mut Vec::new(),
+        );
         assert_eq!((w.temp, w.hi, w.lo), (Some(-2), Some(1), Some(-8)));
         assert_eq!((w.desc(), w.kind), (Desc::Code(71), Some(Kind::Snow)));
         assert!(!w.is_night(23));
@@ -756,41 +762,41 @@ mod tests {
     #[test]
     fn failure_keeps_the_last_reading() {
         let mut w = start(&config(true, "auto"));
-        w.take(reply(WeatherData::Msn(msn())), now(), &mut Vec::new());
+        w.take(reply(WeatherData::Msn(msn())), &at(now()), &mut Vec::new());
         let mut out = Vec::new();
-        w.tick(w.next() - 1, &mut out);
+        w.tick(w.next() + -1, &mut out);
         assert!(out.is_empty());
         let due = w.next();
         w.tick(due, &mut out);
         assert_eq!(out.len(), 1);
         assert_eq!(w.next(), due + REFRESH_MS);
-        w.take(reply(WeatherData::Failed), due, &mut out);
+        w.take(reply(WeatherData::Failed), &at(due.0), &mut out);
         assert_eq!((w.desc(), w.temp), (Desc::Cap("多云"), Some(25)));
-        w.take(reply(WeatherData::Msn(json!([]))), due, &mut out);
+        w.take(reply(WeatherData::Msn(json!([]))), &at(due.0), &mut out);
         assert_eq!(w.desc(), Desc::Cap("多云"));
     }
 
     #[test]
     fn failures_are_retried_soon_then_less_often() {
         let mut w = start(&config(true, "auto"));
-        let mut at = now();
+        let mut last = Mono(now());
         let mut fail = |w: &mut Weather| {
-            w.take(reply(WeatherData::Failed), at, &mut Vec::new());
+            w.take(reply(WeatherData::Failed), &at(last.0), &mut Vec::new());
             let due = w.next();
             let mut out = Vec::new();
-            w.tick(due - 1, &mut out);
+            w.tick(due + -1, &mut out);
             assert!(out.is_empty());
             w.tick(due, &mut out);
             assert_eq!(out.len(), 1);
-            (due - std::mem::replace(&mut at, due)) / 1000
+            (due - std::mem::replace(&mut last, due)) / 1000
         };
         assert_eq!(w.desc(), Desc::Loading);
         let waits = [(); 7].map(|()| fail(&mut w));
         assert_eq!(waits, [30, 60, 120, 240, 480, 600, 600]);
-        w.take(reply(WeatherData::Msn(msn())), now(), &mut Vec::new());
-        assert_eq!(w.next(), now() + REFRESH_MS);
-        w.take(reply(WeatherData::Failed), now(), &mut Vec::new());
-        assert_eq!(w.next(), now() + RETRY_MS);
+        w.take(reply(WeatherData::Msn(msn())), &at(now()), &mut Vec::new());
+        assert_eq!(w.next(), Mono(now()) + REFRESH_MS);
+        w.take(reply(WeatherData::Failed), &at(now()), &mut Vec::new());
+        assert_eq!(w.next(), Mono(now()) + RETRY_MS);
     }
 
     #[test]
@@ -798,12 +804,12 @@ mod tests {
         let mut w = start(&config(true, "auto"));
         let mut out = Vec::new();
         assert_eq!(w.desc(), Desc::Loading);
-        w.take(reply(WeatherData::Failed), now(), &mut out);
+        w.take(reply(WeatherData::Failed), &at(now()), &mut out);
         assert_eq!(w.desc(), Desc::Failed);
         w.tick(w.next(), &mut out);
         assert!(w.loading);
         assert_eq!(w.desc(), Desc::Failed);
-        w.take(reply(WeatherData::Msn(msn())), now(), &mut out);
+        w.take(reply(WeatherData::Msn(msn())), &at(now()), &mut out);
         assert_eq!(w.desc(), Desc::Cap("多云"));
     }
 
@@ -811,21 +817,21 @@ mod tests {
     fn failure_after_switching_city_is_told() {
         let mut w = start(&config(true, "a"));
         let mut out = Vec::new();
-        w.take(reply(WeatherData::Msn(msn())), now(), &mut out);
+        w.take(reply(WeatherData::Msn(msn())), &at(now()), &mut out);
         for _ in 0..3 {
             w.fetch(&mut out);
-            w.take(reply(WeatherData::Failed), now(), &mut out);
+            w.take(reply(WeatherData::Failed), &at(now()), &mut out);
         }
         assert_eq!(w.desc(), Desc::Cap("多云"));
         w.configure(&config(true, "b"), Lang::Zh, &mut out);
-        w.take(reply(WeatherData::Failed), now(), &mut out);
-        assert_eq!((w.desc(), w.next()), (Desc::Failed, now() + RETRY_MS));
+        w.take(reply(WeatherData::Failed), &at(now()), &mut out);
+        assert_eq!((w.desc(), w.next()), (Desc::Failed, Mono(now()) + RETRY_MS));
         w.tick(w.next(), &mut out);
         assert!(w.loading);
         assert_eq!(w.desc(), Desc::Failed);
-        w.take(reply(WeatherData::Failed), now(), &mut out);
+        w.take(reply(WeatherData::Failed), &at(now()), &mut out);
         w.configure(&config(true, "a"), Lang::Zh, &mut out);
-        w.take(reply(WeatherData::Failed), now(), &mut out);
+        w.take(reply(WeatherData::Failed), &at(now()), &mut out);
         assert_eq!(w.desc(), Desc::Cap("多云"));
     }
 
@@ -833,14 +839,14 @@ mod tests {
     fn failure_of_the_old_city_does_not_count_for_the_new_one() {
         let mut w = start(&config(true, "a"));
         let mut out = Vec::new();
-        w.take(reply(WeatherData::Msn(msn())), now(), &mut out);
+        w.take(reply(WeatherData::Msn(msn())), &at(now()), &mut out);
         w.tick(w.next(), &mut out);
         w.configure(&config(true, "b"), Lang::Zh, &mut out);
-        w.take(reply(WeatherData::Failed), now(), &mut out);
+        w.take(reply(WeatherData::Failed), &at(now()), &mut out);
         assert!(w.loading);
         assert_eq!(w.desc(), Desc::Cap("多云"));
-        w.take(reply(WeatherData::Failed), now(), &mut out);
-        assert_eq!((w.desc(), w.next()), (Desc::Failed, now() + RETRY_MS));
+        w.take(reply(WeatherData::Failed), &at(now()), &mut out);
+        assert_eq!((w.desc(), w.next()), (Desc::Failed, Mono(now()) + RETRY_MS));
     }
 
     #[test]
@@ -848,8 +854,8 @@ mod tests {
         let mut w = start(&config(true, "a"));
         let mut out = Vec::new();
         w.configure(&config(true, "b"), Lang::Zh, &mut out);
-        w.take(reply(WeatherData::Msn(msn())), now(), &mut out);
-        w.take(reply(WeatherData::Failed), now(), &mut out);
+        w.take(reply(WeatherData::Msn(msn())), &at(now()), &mut out);
+        w.take(reply(WeatherData::Failed), &at(now()), &mut out);
         assert_eq!(w.desc(), Desc::Failed);
     }
 
@@ -859,10 +865,10 @@ mod tests {
         let mut out = Vec::new();
         w.configure(&config(true, "b"), Lang::En, &mut out);
         assert!(out.is_empty());
-        w.take(reply(WeatherData::Msn(msn())), now(), &mut out);
+        w.take(reply(WeatherData::Msn(msn())), &at(now()), &mut out);
         assert_eq!(out, [Command::Weather(Some(Box::new(city("b"))), Lang::En)]);
         out.clear();
-        w.take(reply(WeatherData::Msn(msn())), now(), &mut out);
+        w.take(reply(WeatherData::Msn(msn())), &at(now()), &mut out);
         w.configure(&config(true, "b"), Lang::En, &mut out);
         assert!(out.is_empty());
         w.configure(&config(true, "auto"), Lang::En, &mut out);
@@ -877,7 +883,7 @@ mod tests {
             "minutesBetweenHorrizons": 4
         });
         w.view = View::Rain;
-        w.take(reply(WeatherData::Msn(data)), now(), &mut Vec::new());
+        w.take(reply(WeatherData::Msn(data)), &at(now()), &mut Vec::new());
         w
     }
 
@@ -898,15 +904,5 @@ mod tests {
         assert_eq!(w.hint(), Some(Hint::Warmer(5)));
         w.detail.daily[1].hi = 20;
         assert_eq!(w.hint(), Some(Hint::Cooler(6)));
-    }
-
-    #[test]
-    fn a_clock_set_back_refreshes_at_once() {
-        let mut w = start(&config(true, "auto"));
-        w.take(reply(WeatherData::Failed), now(), &mut Vec::new());
-        let mut out = Vec::new();
-        let back = now() - 8 * 3_600_000;
-        w.tick(back, &mut out);
-        assert_eq!((out.len(), w.next()), (1, back + REFRESH_MS));
     }
 }

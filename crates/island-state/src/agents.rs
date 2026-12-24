@@ -1,4 +1,5 @@
 use std::collections::{HashMap, VecDeque};
+use std::time::Duration;
 
 use island_agents::hub::Phase;
 use island_agents::{AgentSession, AgentTool};
@@ -6,7 +7,8 @@ use island_agents::{AgentSession, AgentTool};
 use crate::alarm::Alarms;
 use crate::planner::{self, Action, Edit, Kind};
 use crate::tasks::Tasks;
-use crate::{Command, Lang};
+use crate::time::Stay;
+use crate::{Command, Lang, Mono, Now};
 
 const FLASH: i64 = 5_000;
 const DONE: i64 = 6_000;
@@ -19,8 +21,6 @@ const STALE: i64 = 5 * 60_000;
 const EDIT_KEEP: i64 = 10 * 60_000;
 /// 无 hook 的来源会漏报完成
 const QUIET: i64 = 30 * 60_000;
-/// 超过即睡眠或改了系统时间
-const GAP: i64 = 2 * 60_000;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Cue {
@@ -34,7 +34,7 @@ pub struct Cue {
     /// 与 items 一一对应
     ids: Vec<String>,
     edits: Vec<Edit>,
-    at: i64,
+    at: Mono,
 }
 
 impl Cue {
@@ -64,31 +64,29 @@ pub struct Agents {
     pub sessions: Vec<AgentSession>,
     pub selected: Option<u64>,
     tools: Option<Vec<AgentTool>>,
-    flash: Option<(u64, i64)>,
-    linked: Option<(String, i64)>,
+    flash: Option<(u64, Mono)>,
+    linked: Option<(String, Mono)>,
     cues: VecDeque<Cue>,
-    /// 改动提示在岛上 且未被悬停
-    counting: bool,
-    turn_at: Option<i64>,
-    /// 当前步已跑的毫秒 起点不明为 None
-    paces: HashMap<u64, Option<i64>>,
-    seen: i64,
+    stay: Stay,
+    /// 当前步已跑的时间 起点不明为 None
+    paces: HashMap<u64, Option<Duration>>,
+    seen: Duration,
 }
 
 impl Agents {
-    pub fn set_sessions(&mut self, list: Vec<AgentSession>, now: i64) {
-        self.run(now);
+    pub fn set_sessions(&mut self, list: Vec<AgentSession>, now: &Now) {
+        self.run(now.awake);
         let paces = list.iter().filter(|s| !s.stages.is_empty());
-        self.paces = paces.map(|s| (s.id, self.pace(s))).collect();
+        self.paces = paces.map(|s| (s.id, self.pace(s, now.ms()))).collect();
         for s in &list {
             let old = self.sessions.iter().find(|o| o.id == s.id);
             let moved =
                 old.is_none_or(|o| (o.step, &o.stages, o.phase) != (s.step, &s.stages, s.phase));
             let ended = old.is_none_or(|o| o.phase != Phase::Idle || o.turn_at != s.turn_at);
-            if s.phase == Phase::Idle && ended && now - s.active_at < DONE {
-                self.flash = Some((s.id, now + DONE));
+            if s.phase == Phase::Idle && ended && now.ms() - s.active_at < DONE {
+                self.flash = Some((s.id, now.mono + DONE));
             } else if moved && s.phase == Phase::Working && !s.muted {
-                self.flash = Some((s.id, now + FLASH));
+                self.flash = Some((s.id, now.mono + FLASH));
             }
         }
         let live = |id: u64| list.iter().any(|s| s.id == id);
@@ -97,18 +95,9 @@ impl Agents {
         self.sessions = list;
     }
 
-    fn passed(&self, now: i64) -> i64 {
-        let gap = now - self.seen;
-        if (0..=GAP).contains(&gap) {
-            gap
-        } else {
-            0
-        }
-    }
-
-    fn run(&mut self, now: i64) {
-        let passed = self.passed(now);
-        self.seen = now;
+    fn run(&mut self, awake: Duration) {
+        let passed = awake.saturating_sub(self.seen);
+        self.seen = awake;
         for s in self.sessions.iter().filter(|s| runs(s)) {
             if let Some(Some(spent)) = self.paces.get_mut(&s.id) {
                 *spent += passed;
@@ -116,28 +105,30 @@ impl Agents {
         }
     }
 
-    fn pace(&self, s: &AgentSession) -> Option<i64> {
+    fn pace(&self, s: &AgentSession, ms: i64) -> Option<Duration> {
         let same = |o: &&AgentSession| (o.id, o.turn_at) == (s.id, s.turn_at);
         let old = self.sessions.iter().find(same);
         let begun = s.count.as_ref().is_some_and(|c| c.done > 0);
-        let joined = old.is_none() && self.seen - s.turn_at > FRESH;
+        let joined = old.is_none() && ms - s.turn_at > FRESH;
         match old.filter(|o| !o.stages.is_empty()) {
             Some(old) if same_step(s, old) => self.paces.get(&s.id).copied().flatten(),
             None if joined || s.step > 1 || begun => None,
-            _ => Some(0),
+            _ => Some(Duration::ZERO),
         }
     }
 
     /// 当前步已用的整分钟
-    pub fn spent(&self, s: &AgentSession, now: i64) -> Option<i64> {
-        let spent = self.paces.get(&s.id).copied().flatten()?;
-        let more = if runs(s) { self.passed(now) } else { 0 };
-        let minutes = (spent + more) / 60_000;
+    pub fn spent(&self, s: &AgentSession, awake: Duration) -> Option<i64> {
+        let mut spent = self.paces.get(&s.id).copied().flatten()?;
+        if runs(s) {
+            spent += awake.saturating_sub(self.seen);
+        }
+        let minutes = (spent.as_secs() / 60) as i64;
         (s.phase == Phase::Working && minutes > 0).then_some(minutes)
     }
 
     /// 首次收到的都算旧的
-    pub fn set_tools(&mut self, tools: Vec<AgentTool>, now: i64) {
+    pub fn set_tools(&mut self, tools: Vec<AgentTool>, now: Mono) {
         let known = self.tools.replace(tools);
         let (Some(known), Some(tools)) = (known, &self.tools) else {
             return;
@@ -152,7 +143,7 @@ impl Agents {
         self.tools.as_deref()
     }
 
-    pub fn record(&mut self, source: &str, edits: Vec<Edit>, now: i64) {
+    pub fn record(&mut self, source: &str, edits: Vec<Edit>, now: Mono) {
         for edit in edits {
             let last = self.cues.back_mut().filter(|c| !c.undone);
             match last.filter(|c| c.kind == edit.kind && c.source == source) {
@@ -180,7 +171,7 @@ impl Agents {
                 }
             }
             if self.cues.len() == 1 {
-                self.arm(now);
+                self.stay.start(EDIT, EDIT, now);
             }
         }
     }
@@ -189,32 +180,27 @@ impl Agents {
         &mut self,
         tasks: &mut Tasks,
         alarms: &mut Alarms,
-        now: i64,
+        now: Mono,
         out: &mut Vec<Command>,
     ) {
         if let Some(cue) = self.cues.front_mut().filter(|c| !c.undone) {
             cue.undone = true;
             cue.restored = planner::undo(&cue.edits, tasks, alarms, out);
-            self.arm(now);
+            cue.at = now;
         }
     }
 
-    pub fn set_edit_shown(&mut self, shown: bool, hovered: bool, now: i64) {
-        let counting = shown && !hovered;
-        if self.counting != counting {
-            self.counting = counting;
-            self.arm(now);
-        }
+    pub fn show_edit(&mut self, shown: bool, hovered: bool, now: Mono) {
+        self.stay.show(shown, hovered, now);
     }
 
-    fn arm(&mut self, now: i64) {
-        self.turn_at = self.cues.front().and_then(|cue| {
-            if cue.undone {
-                Some(now + UNDONE)
-            } else {
-                self.counting.then_some(now + EDIT)
-            }
-        });
+    fn turn_at(&self) -> Option<Mono> {
+        let cue = self.cues.front()?;
+        if cue.undone {
+            Some(cue.at + UNDONE)
+        } else {
+            self.stay.due()
+        }
     }
 
     pub fn waiting(&self) -> Option<&AgentSession> {
@@ -290,45 +276,40 @@ impl Agents {
     }
 
     pub fn next(&self, now: i64) -> Option<i64> {
-        let quiet = self
-            .sessions
+        self.sessions
             .iter()
             .filter(|s| s.phase == Phase::Working)
             .map(|s| s.active_at + QUIET)
-            .filter(|at| *at > now);
-        let flash = self.flash.map(|(_, at)| at);
-        let linked = self.linked.as_ref().map(|(_, at)| *at);
-        [flash, linked, self.turn_at]
-            .into_iter()
-            .flatten()
-            .chain(self.cues.iter().map(|c| c.at + EDIT_KEEP))
-            .chain(quiet)
+            .filter(|at| *at > now)
             .min()
     }
 
-    pub fn tick(&mut self, now: i64) {
-        self.run(now);
+    pub fn due(&self) -> Option<Mono> {
+        let flash = self.flash.map(|(_, at)| at);
+        let linked = self.linked.as_ref().map(|(_, at)| *at);
+        [flash, linked, self.turn_at()]
+            .into_iter()
+            .flatten()
+            .chain(self.cues.iter().map(|c| c.at + EDIT_KEEP))
+            .min()
+    }
+
+    pub fn tick(&mut self, now: &Now) {
+        self.run(now.awake);
         for s in &mut self.sessions {
-            s.active_at = s.active_at.min(now);
+            s.active_at = s.active_at.min(now.ms());
         }
-        for cue in &mut self.cues {
-            cue.at = cue.at.min(now);
-        }
-        self.flash = self.flash.map(|(id, at)| (id, at.min(now + DONE)));
-        if let Some((_, at)) = &mut self.linked {
-            *at = (*at).min(now + LINKED);
-        }
-        self.turn_at = self.turn_at.map(|at| at.min(now + EDIT));
+        let now = now.mono;
         self.flash.take_if(|(_, at)| *at <= now);
         self.linked.take_if(|(_, at)| *at <= now);
-        if self.turn_at.is_some_and(|at| at <= now) {
+        if self.turn_at().is_some_and(|at| at <= now) {
             self.cues.pop_front();
-            self.arm(now);
+            self.stay.start(EDIT, EDIT, now);
         }
         let count = self.cues.len();
         self.cues.retain(|c| now - c.at < EDIT_KEEP);
         if self.cues.len() != count {
-            self.arm(now);
+            self.stay.start(EDIT, EDIT, now);
         }
     }
 }
@@ -402,6 +383,7 @@ pub fn stage_key(stages: &[String], i: usize) -> (&str, usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::time::at;
     use island_agents::hub::Count;
     use island_agents::PlannerCall;
     use jiff::ZonedDateTime;
@@ -427,6 +409,10 @@ mod tests {
             name: id.to_uppercase(),
             online: true,
         }
+    }
+
+    fn next(a: &Agents, now: i64) -> Option<i64> {
+        a.due().map(|at| at.0).into_iter().chain(a.next(now)).min()
     }
 
     fn shown(a: &Agents, now: i64) -> Option<u64> {
@@ -468,13 +454,13 @@ mod tests {
                 &self.now,
                 &mut vec![],
             );
-            self.agents.record(source, edits, now);
+            self.agents.record(source, edits, Mono(now));
         }
 
         fn undo(&mut self, now: i64) -> Vec<Command> {
             let mut out = vec![];
             self.agents
-                .undo(&mut self.tasks, &mut self.alarms, now, &mut out);
+                .undo(&mut self.tasks, &mut self.alarms, Mono(now), &mut out);
             out
         }
 
@@ -489,31 +475,31 @@ mod tests {
     #[test]
     fn progress_shows_over_music_for_a_while() {
         let mut a = Agents::default();
-        a.set_sessions(vec![session(1, Phase::Working, 1, 0)], 0);
+        a.set_sessions(vec![session(1, Phase::Working, 1, 0)], &at(0));
         assert!(a.wants_capsule(false, true, 0));
-        assert_eq!(a.next(0), Some(FLASH));
-        a.tick(FLASH);
+        assert_eq!(next(&a, 0), Some(FLASH));
+        a.tick(&at(FLASH));
         assert!(!a.wants_capsule(false, true, FLASH));
         assert!(a.wants_capsule(false, false, FLASH));
         let mut same = session(1, Phase::Working, 1, 0);
         same.detail = "build".into();
-        a.set_sessions(vec![same], 6_000);
+        a.set_sessions(vec![same], &at(6_000));
         assert!(!a.wants_capsule(false, true, 6_000));
-        a.set_sessions(vec![session(1, Phase::Working, 2, 7_000)], 7_000);
+        a.set_sessions(vec![session(1, Phase::Working, 2, 7_000)], &at(7_000));
         assert!(a.wants_capsule(false, true, 7_000));
     }
 
     #[test]
     fn finishing_shows_once_and_then_gives_way() {
         let mut a = Agents::default();
-        a.set_sessions(vec![session(1, Phase::Working, 2, 1)], 1);
-        a.set_sessions(vec![session(1, Phase::Idle, 2, 2)], 2);
-        assert_eq!((shown(&a, 2), a.next(2)), (Some(1), Some(2 + DONE)));
-        a.tick(2 + DONE);
-        assert_eq!((shown(&a, 9_000), a.next(9_000)), (None, None));
+        a.set_sessions(vec![session(1, Phase::Working, 2, 1)], &at(1));
+        a.set_sessions(vec![session(1, Phase::Idle, 2, 2)], &at(2));
+        assert_eq!((shown(&a, 2), next(&a, 2)), (Some(1), Some(2 + DONE)));
+        a.tick(&at(2 + DONE));
+        assert_eq!((shown(&a, 9_000), next(&a, 9_000)), (None, None));
         assert!(!a.wants_capsule(false, false, 9_000));
         assert_eq!(a.hero(9_000).map(|s| s.id), Some(1));
-        a.set_sessions(vec![session(1, Phase::Idle, 2, 2)], 9_001);
+        a.set_sessions(vec![session(1, Phase::Idle, 2, 2)], &at(9_001));
         assert_eq!(shown(&a, 9_001), None);
     }
 
@@ -524,52 +510,42 @@ mod tests {
         for turn in [0, 60_000] {
             s.turn_at = turn;
             s.active_at = turn;
-            a.set_sessions(vec![s.clone()], turn);
+            a.set_sessions(vec![s.clone()], &at(turn));
             assert_eq!(
-                (shown(&a, turn), a.next(turn)),
+                (shown(&a, turn), next(&a, turn)),
                 (Some(1), Some(turn + DONE))
             );
-            a.tick(turn + DONE);
+            a.tick(&at(turn + DONE));
             assert_eq!(shown(&a, turn + DONE), None);
         }
     }
 
     #[test]
-    fn a_clock_set_back_does_not_keep_things_on_the_island() {
-        let mut p = Planner::new();
-        p.edit("Codex", json!({ "todos": [{ "text": "a" }] }), T0);
-        let a = &mut p.agents;
-        a.set_edit_shown(true, false, T0);
-        a.set_tools(vec![], T0);
-        a.set_tools(vec![tool("codex")], T0);
-        a.set_sessions(vec![session(1, Phase::Working, 1, T0)], T0);
+    fn a_session_from_the_future_still_goes_silent() {
+        let mut a = Agents::default();
+        a.set_sessions(vec![session(1, Phase::Working, 1, T0)], &at(T0));
         let back = T0 - 8 * 3_600_000;
-        a.tick(back);
-        a.tick(back + LINKED);
-        assert!(matches!(
-            a.capsule(false, back + LINKED),
-            Some(Capsule::Session(_))
-        ));
-        assert!(!a.wants_capsule(false, true, back + LINKED));
-        assert_eq!(shown(a, back + QUIET), None);
-        p.edit("Codex", json!({ "todos": [{ "text": "b" }] }), T0);
-        p.agents.tick(back);
-        p.agents.tick(back + EDIT_KEEP);
-        assert_eq!(p.cue(), None);
+        for by in [0, QUIET] {
+            a.tick(&Now {
+                wall: at(back + by).wall,
+                ..at(T0 + by)
+            });
+        }
+        assert_eq!(shown(&a, back + QUIET), None);
     }
 
     #[test]
     fn waiting_comes_first_everywhere() {
         let mut a = Agents::default();
-        a.set_tools(vec![], 0);
-        a.set_tools(vec![tool("codex")], 0);
+        a.set_tools(vec![], Mono(0));
+        a.set_tools(vec![tool("codex")], Mono(0));
         a.set_sessions(
             vec![
                 session(1, Phase::Working, 1, 90),
                 session(2, Phase::Waiting, 1, 10),
                 session(3, Phase::Waiting, 1, 20),
             ],
-            100,
+            &at(100),
         );
         assert_eq!(
             (shown(&a, 100), a.waiting().map(|s| s.id)),
@@ -589,14 +565,14 @@ mod tests {
                 session(1, Phase::Working, 1, 0),
                 session(2, Phase::Working, 1, 60_000),
             ],
-            60_000,
+            &at(60_000),
         );
-        a.tick(60_000 + FLASH);
+        a.tick(&at(60_000 + FLASH));
         assert_eq!(shown(&a, 70_000), Some(2));
-        assert_eq!(a.next(70_000), Some(QUIET));
-        assert_eq!(a.next(QUIET), Some(QUIET + 60_000));
+        assert_eq!(next(&a, 70_000), Some(QUIET));
+        assert_eq!(next(&a, QUIET), Some(QUIET + 60_000));
         assert_eq!(shown(&a, QUIET + 60_000), None);
-        assert_eq!(a.next(QUIET + 60_000), None);
+        assert_eq!(next(&a, QUIET + 60_000), None);
         assert_eq!(stale_minutes(&a.sessions[0], STALE), None);
         assert_eq!(stale_minutes(&a.sessions[0], STALE + 60_000), Some(6));
     }
@@ -604,26 +580,26 @@ mod tests {
     #[test]
     fn a_session_gone_takes_its_flash_and_selection() {
         let mut a = Agents::default();
-        a.set_sessions(vec![session(1, Phase::Working, 1, 0)], 0);
+        a.set_sessions(vec![session(1, Phase::Working, 1, 0)], &at(0));
         a.selected = Some(1);
         assert_eq!(a.hero(0).map(|s| s.id), Some(1));
-        a.set_sessions(vec![], 10);
-        assert_eq!((a.selected, a.next(10)), (None, None));
+        a.set_sessions(vec![], &at(10));
+        assert_eq!((a.selected, next(&a, 10)), (None, None));
         assert!(!a.wants_capsule(false, false, 10));
     }
 
     #[test]
     fn only_tools_met_later_are_announced() {
         let mut a = Agents::default();
-        a.set_tools(vec![tool("codex")], 0);
+        a.set_tools(vec![tool("codex")], Mono(0));
         assert_eq!(a.capsule(false, 0), None);
-        a.set_tools(vec![tool("codex"), tool("claude")], 5);
+        a.set_tools(vec![tool("codex"), tool("claude")], Mono(5));
         assert_eq!(a.capsule(true, 5), Some(Capsule::Linked("CLAUDE")));
         assert!(a.wants_capsule(true, true, 5));
-        a.tick(5 + LINKED);
+        a.tick(&at(5 + LINKED));
         assert_eq!(a.capsule(false, 5 + LINKED), None);
-        a.set_tools(vec![tool("codex")], 9_000);
-        a.set_tools(vec![tool("codex"), tool("claude")], 9_001);
+        a.set_tools(vec![tool("codex")], Mono(9_000));
+        a.set_tools(vec![tool("codex"), tool("claude")], Mono(9_001));
         assert_eq!(a.capsule(false, 9_001), Some(Capsule::Linked("CLAUDE")));
     }
 
@@ -645,8 +621,8 @@ mod tests {
         assert_eq!(p.undo(20), [Command::Store("tasks", json!([]))]);
         assert!(p.cue().unwrap().undone && p.cue().unwrap().restored);
         assert!(p.undo(21).is_empty());
-        assert_eq!(p.agents.next(21), Some(20 + UNDONE));
-        p.agents.tick(20 + UNDONE);
+        assert_eq!(next(&p.agents, 21), Some(20 + UNDONE));
+        p.agents.tick(&at(20 + UNDONE));
         assert!(p.cue().is_none());
     }
 
@@ -697,21 +673,21 @@ mod tests {
         );
         p.edit("Claude", json!({ "alarms": [{ "time": "08:00" }] }), 0);
         assert_eq!(p.agents.capsule(true, 0), None);
-        assert_eq!(p.agents.next(0), Some(EDIT_KEEP));
-        p.agents.set_edit_shown(true, false, 100);
-        assert_eq!(p.agents.next(100), Some(100 + EDIT));
-        p.agents.set_edit_shown(true, true, 200);
-        p.agents.tick(50_000);
+        assert_eq!(next(&p.agents, 0), Some(EDIT_KEEP));
+        p.agents.show_edit(true, false, Mono(100));
+        assert_eq!(next(&p.agents, 100), Some(100 + EDIT));
+        p.agents.show_edit(true, true, Mono(200));
+        p.agents.tick(&at(50_000));
         assert_eq!(p.cue().unwrap().kind, Kind::Task);
-        p.agents.set_edit_shown(true, false, 50_000);
-        p.agents.tick(50_000 + EDIT);
+        p.agents.show_edit(true, false, Mono(50_000));
+        p.agents.tick(&at(50_000 + EDIT));
         assert_eq!(p.cue().unwrap().kind, Kind::Alarm);
-        assert_eq!(p.agents.next(56_000), Some(56_000 + EDIT));
-        p.agents.tick(56_000 + EDIT);
+        assert_eq!(next(&p.agents, 56_000), Some(56_000 + EDIT));
+        p.agents.tick(&at(56_000 + EDIT));
         assert_eq!(p.cue().unwrap().source, "Claude");
-        p.agents.set_edit_shown(false, false, 63_000);
-        p.agents.tick(EDIT_KEEP);
-        assert!(p.cue().is_none() && p.agents.next(EDIT_KEEP).is_none());
+        p.agents.show_edit(false, false, Mono(63_000));
+        p.agents.tick(&at(EDIT_KEEP));
+        assert!(p.cue().is_none() && next(&p.agents, EDIT_KEEP).is_none());
     }
 
     #[test]
@@ -720,7 +696,7 @@ mod tests {
         p.edit("Codex", json!({ "todos": [{ "text": "a" }] }), 0);
         p.undo(1);
         p.edit("Codex", json!({ "todos": [{ "text": "b" }] }), 2);
-        p.agents.tick(1 + UNDONE);
+        p.agents.tick(&at(1 + UNDONE));
         let cue = p.cue().unwrap();
         assert!(!cue.undone);
         assert_eq!(cue.items, ["b"]);
@@ -767,11 +743,11 @@ mod tests {
         let mut a = Agents::default();
         let mut s = session(1, Phase::Waiting, 1, 0);
         s.ask = "plan".into();
-        a.set_sessions(vec![s.clone()], 0);
+        a.set_sessions(vec![s.clone()], &at(0));
         assert_eq!(a.asking(&s, Lang::Zh), "p1 等待确认计划");
         let mut other = session(2, Phase::Working, 1, 0);
         other.source = "Claude Code".into();
-        a.set_sessions(vec![s.clone(), other.clone()], 0);
+        a.set_sessions(vec![s.clone(), other.clone()], &at(0));
         assert_eq!(a.asking(&s, Lang::En), "Codex needs approval");
         assert_eq!(a.asking(&other, Lang::En), "p2");
     }
@@ -779,7 +755,7 @@ mod tests {
     struct Run {
         agents: Agents,
         s: AgentSession,
-        now: i64,
+        now: Now,
     }
 
     const T0: i64 = 1_800_000_000_000;
@@ -792,14 +768,14 @@ mod tests {
             let mut run = Self {
                 agents: Agents::default(),
                 s,
-                now: T0,
+                now: at(T0),
             };
             run.send();
             run
         }
 
         fn send(&mut self) {
-            self.agents.set_sessions(vec![self.s.clone()], self.now);
+            self.agents.set_sessions(vec![self.s.clone()], &self.now);
         }
 
         fn report(&mut self, stages: &str, step: usize, count: Option<(u32, u32)>) {
@@ -819,24 +795,29 @@ mod tests {
         }
 
         fn turn(&mut self) {
-            self.s.turn_at = self.now;
+            self.s.turn_at = self.now.ms();
             self.report("", 1, None);
         }
 
         fn wait(&mut self, minutes: i64) {
             for _ in 0..minutes {
-                self.now += 60_000;
-                self.agents.tick(self.now);
+                self.sleep(60_000);
+                self.now.awake += Duration::from_secs(60);
+                self.agents.tick(&self.now);
             }
         }
 
         fn sleep(&mut self, by: i64) {
-            self.now += by;
-            self.agents.tick(self.now);
+            self.now.mono = self.now.mono + by;
+            self.set_clock(by);
+        }
+
+        fn set_clock(&mut self, by: i64) {
+            self.now.wall += jiff::SignedDuration::from_millis(by);
         }
 
         fn spent(&self) -> Option<i64> {
-            self.agents.spent(&self.agents.sessions[0], self.now)
+            self.agents.spent(&self.agents.sessions[0], self.now.awake)
         }
 
         /// 填充比例须与数字一致
@@ -970,7 +951,7 @@ mod tests {
         let mut done = session(1, Phase::Idle, 2, T0);
         done.turn_at = T0;
         let mut a = Agents::default();
-        a.set_sessions(vec![done], T0 + 20_000);
+        a.set_sessions(vec![done], &at(T0 + 20_000));
         assert_eq!(shown(&a, T0 + 20_000), None);
         assert_eq!(a.next(T0 + 20_000), None);
 
@@ -1006,14 +987,15 @@ mod tests {
         let mut r = Run::new();
         r.report("abc", 1, None);
         r.wait(3);
-        r.now += 9 * 3_600_000;
+        r.sleep(9 * 3_600_000);
         assert_eq!(r.spent(), Some(3), "刚醒来 还没走表");
-        r.agents.tick(r.now);
+        r.agents.tick(&r.now);
         r.wait(1);
         assert_eq!(r.spent(), Some(4));
-        r.sleep(-5 * 3_600_000);
+        r.set_clock(-5 * 3_600_000);
+        r.agents.tick(&r.now);
         assert_eq!(r.spent(), Some(4));
-        r.now += 8 * 3_600_000;
+        r.set_clock(8 * 3_600_000);
         r.report("abc", 1, Some((1, 4)));
         r.wait(1);
         assert_eq!(r.spent(), Some(5));
@@ -1028,7 +1010,7 @@ mod tests {
         r.s.muted = true;
         r.phase(Phase::Working);
         assert!(r.agents.waiting().is_none());
-        assert!(!r.agents.wants_capsule(false, true, r.now));
+        assert!(!r.agents.wants_capsule(false, true, r.now.ms()));
     }
 
     #[test]

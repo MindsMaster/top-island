@@ -192,7 +192,7 @@ fn send(s: &mut Stage, data: WeatherData) {
 fn blank(s: &mut Stage) {
     s.data(|store, cx| {
         let config = &store.model.settings.weather;
-        let weather = Weather::new(config, store.lang(), store.ms(cx), &mut Vec::new());
+        let weather = Weather::new(config, store.lang(), store.now(cx).mono, &mut Vec::new());
         store.model.weather = weather;
         cx.notify();
     });

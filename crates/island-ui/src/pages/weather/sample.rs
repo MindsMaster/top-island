@@ -105,7 +105,7 @@ pub fn fill(store: &mut Store, cx: &mut Context<Store>) {
     store.act(cx, |model, _, out| {
         model.change(|settings| settings.weather.cities = cities, out);
     });
-    let now = store.now(cx);
+    let now = store.now(cx).wall;
     let reply = WeatherReply {
         located: "北京".into(),
         city: "北京".into(),

@@ -1,7 +1,6 @@
 use island_agents::hub::Phase;
 use island_core::settings::LangPref;
 use island_core::AppSettings;
-use jiff::ZonedDateTime;
 use serde_json::Value;
 
 use crate::agents::{Agents, Capsule};
@@ -12,9 +11,10 @@ use crate::music::Music;
 use crate::notices::{self, Notices};
 use crate::settings::Setup;
 use crate::tasks::{self, Tasks};
+use crate::time::Stay;
 use crate::tone::{self, Tone};
 use crate::weather::Weather;
-use crate::{planner, Command, Event, Lang};
+use crate::{planner, Command, Event, Lang, Mono, Now};
 
 const UPDATE_MS: i64 = 10_000;
 const FAILED_MS: i64 = 3_000;
@@ -62,6 +62,7 @@ impl Page {
 pub struct View {
     pub mode: Mode,
     pub hidden: bool,
+    pub hovered: bool,
     pub page: Page,
 }
 
@@ -138,8 +139,7 @@ pub struct Model {
     pub setup: Setup,
     pub view: View,
     system: Lang,
-    alert: Option<Alert>,
-    alert_due: Option<i64>,
+    alert: Option<(Alert, Stay)>,
     rang: bool,
 }
 
@@ -148,7 +148,7 @@ impl Model {
         settings: AppSettings,
         saved: impl Fn(&str) -> Option<Value>,
         system: Lang,
-        now: i64,
+        now: Mono,
         out: &mut Vec<Command>,
     ) -> Self {
         let lang = pick(&settings, system);
@@ -176,7 +176,6 @@ impl Model {
             view: View::default(),
             system,
             alert: None,
-            alert_due: None,
             rang: false,
             settings,
         }
@@ -204,35 +203,35 @@ impl Model {
         self.weather.configure(&self.settings.weather, lang, out);
     }
 
-    pub fn receive(&mut self, event: Event, now: &ZonedDateTime, out: &mut Vec<Command>) {
-        let ms = now.timestamp().as_millisecond();
-        self.setup.hear(&event, self.agents.tools(), ms);
+    pub fn receive(&mut self, event: Event, now: &Now, out: &mut Vec<Command>) {
+        self.setup.hear(&event, self.agents.tools(), now.mono);
         match event {
             Event::Music(_) if !self.settings.diagnostics.music_poll => {}
-            Event::Music(state) => self.music.take(state, ms, out),
+            Event::Music(state) => self.music.take(state, now, out),
             Event::Lyrics(id, data) => self.music.set_lyrics(&id, data),
             Event::Image(key, bytes) => {
-                self.music.set_cover(&key, bytes.clone(), ms);
+                self.music.set_cover(&key, bytes.clone(), now.mono);
                 self.notices.set_image(&key, bytes, out);
             }
             Event::Integrations(list) => self.integrations = list,
             Event::Notifications(batch) => {
                 let popup = self.settings.notifications.popup;
-                self.notices.take(batch, popup, ms, out);
+                self.notices.take(batch, popup, now.mono, out);
             }
             Event::Clipboard(clip) => {
                 let lang = self.lang();
-                if let Some(offer) = self.clipboard.take(clip, lang, ms, out) {
-                    self.warn(Alert::Offer(offer));
+                if let Some(offer) = self.clipboard.take(clip, lang, now.ms(), out) {
+                    self.warn(Alert::Offer(offer), now.mono);
                 }
             }
-            Event::AgentSessions(list) => self.agents.set_sessions(list, ms),
-            Event::AgentTools(tools) => self.agents.set_tools(tools, ms),
+            Event::AgentSessions(list) => self.agents.set_sessions(list, now),
+            Event::AgentTools(tools) => self.agents.set_tools(tools, now.mono),
             Event::Planner(call) => {
-                let edits = planner::answer(&call, &mut self.tasks, &mut self.alarms, now, out);
-                self.agents.record(&call.source, edits, ms);
+                let edits =
+                    planner::answer(&call, &mut self.tasks, &mut self.alarms, &now.wall, out);
+                self.agents.record(&call.source, edits, now.mono);
             }
-            Event::Weather(reply) => self.weather.take(reply, ms, out),
+            Event::Weather(reply) => self.weather.take(reply, now, out),
             Event::Displays(list) => self.displays = list,
             Event::Sounds(list) => self.alarms.set_system(list),
             Event::SoundPicked(sound) => self.pick_sound(sound, out),
@@ -240,7 +239,7 @@ impl Model {
             Event::Update(update) => {
                 if let Update::Ready(version) = &update {
                     if self.update != update {
-                        self.warn(Alert::Update(version.clone()));
+                        self.warn(Alert::Update(version.clone()), now.mono);
                     }
                 }
                 self.update = update;
@@ -254,12 +253,12 @@ impl Model {
                     _ => None,
                 };
                 if let Some(target) = target {
-                    self.warn(Alert::OpenFailed(target));
+                    self.warn(Alert::OpenFailed(target), now.mono);
                 }
             }
             Event::Cities(..) | Event::Grant(..) => {}
         }
-        self.settle(ms, out);
+        self.settle(now, out);
     }
 
     fn pick_sound(&mut self, sound: Option<Sound>, out: &mut Vec<Command>) {
@@ -273,16 +272,16 @@ impl Model {
     }
 
     /// 响铃时来的普通提示直接丢掉
-    fn warn(&mut self, alert: Alert) {
+    fn warn(&mut self, alert: Alert, now: Mono) {
         if self.alarms.ringing.is_none() {
-            self.alert = Some(alert);
-            self.alert_due = None;
+            let mut stay = Stay::default();
+            stay.start(alert.stays(), 0, now);
+            self.alert = Some((alert, stay));
         }
     }
 
     pub fn dismiss(&mut self) {
         self.alert = None;
-        self.alert_due = None;
     }
 
     pub fn alert(&self) -> Option<&Alert> {
@@ -290,7 +289,7 @@ impl Model {
             return Some(&Alert::Ringing);
         }
         let open = self.view.mode != Mode::Large && !self.view.hidden;
-        self.alert.as_ref().filter(|_| open)
+        self.alert.as_ref().filter(|_| open).map(|(alert, _)| alert)
     }
 
     pub fn owner(&self, now: i64) -> Option<Owner> {
@@ -404,48 +403,46 @@ impl Model {
         }
     }
 
-    pub fn next(&self, now: &ZonedDateTime) -> i64 {
-        let ms = now.timestamp().as_millisecond();
-        let minute = ms - ms.rem_euclid(60_000) + 60_000;
-        let second = self.alarms.countdown.filter(|c| !c.paused()).map(|_| {
-            let left = self.alarms.left(now);
-            ms + (left - 1).rem_euclid(1000) + 1
-        });
-        [
-            self.tasks.next(now),
-            self.alarms.next(now),
+    /// 距下次须醒来的毫秒
+    pub fn wait(&self, now: &Now) -> i64 {
+        let ms = now.ms();
+        let minute = 60_000 - ms.rem_euclid(60_000);
+        let running = self.alarms.countdown.filter(|c| !c.paused());
+        let second = running.map(|_| (self.alarms.left(now.mono) - 1).rem_euclid(1000) + 1);
+        let wall = [
+            self.tasks.next(&now.wall),
+            self.alarms.next(&now.wall),
             self.agents.next(ms),
-            self.notices.next(),
             self.music.next(ms),
+        ];
+        let mono = [
+            self.alarms.due(),
+            self.agents.due(),
+            self.notices.next(),
+            self.music.due(),
             self.setup.next(),
-            self.alert_due,
-            second,
-        ]
-        .into_iter()
-        .flatten()
-        .chain([self.weather.next(), minute])
-        .min()
-        .unwrap_or(minute)
-        .max(ms + 1)
+            self.alert.as_ref().and_then(|(_, stay)| stay.due()),
+            Some(self.weather.next()),
+        ];
+        let wall = wall.into_iter().flatten().map(|at| at - ms);
+        let mono = mono.into_iter().flatten().map(|at| at - now.mono);
+        wall.chain(mono).chain(second).fold(minute, i64::min).max(1)
     }
 
-    pub fn tick(&mut self, now: &ZonedDateTime, out: &mut Vec<Command>) {
-        let ms = now.timestamp().as_millisecond();
-        self.tasks.tick(now, out);
+    pub fn tick(&mut self, now: &Now, out: &mut Vec<Command>) {
+        self.tasks.tick(&now.wall, out);
         self.alarms.tick(now, out);
-        self.agents.tick(ms);
-        self.notices.tick(ms);
-        self.music.tick(ms, out);
-        self.weather.tick(ms, out);
-        self.setup.tick(ms);
-        if self.alert_due.is_some_and(|at| at <= ms) {
-            self.dismiss();
-        }
-        self.settle(ms, out);
+        self.agents.tick(now);
+        self.notices.tick(now.mono);
+        self.music.tick(now, out);
+        self.weather.tick(now.mono, out);
+        self.setup.tick(now.mono);
+        self.alert.take_if(|(_, stay)| stay.over(now.mono));
+        self.settle(now, out);
     }
 
     /// 改动后须调用
-    pub fn settle(&mut self, now: i64, out: &mut Vec<Command>) {
+    pub fn settle(&mut self, now: &Now, out: &mut Vec<Command>) {
         let ringing = self.alarms.ringing.is_some();
         if ringing != self.rang {
             self.rang = ringing;
@@ -460,19 +457,18 @@ impl Model {
             self.agents.selected = None;
         }
 
-        self.alert_due = match self.alert() {
-            Some(Alert::Ringing) | None => None,
-            Some(alert) => {
-                let last = now + alert.stays();
-                Some(self.alert_due.map_or(last, |at| at.min(last)))
-            }
-        };
-        let owner = self.owner(now).filter(|_| !self.view.hidden);
-        self.notices.show_popup(owner == Some(Owner::Messages), now);
+        let hovered = self.view.hovered;
+        let shown = self.alert().is_some();
+        if let Some((_, stay)) = &mut self.alert {
+            stay.show(shown, false, now.mono);
+        }
+        let ms = now.ms();
+        let owner = self.owner(ms).filter(|_| !self.view.hidden);
+        let popup = owner == Some(Owner::Messages);
+        self.notices.show_popup(popup, hovered, now.mono);
         let edit = owner == Some(Owner::Agents)
-            && matches!(self.agents.capsule(false, now), Some(Capsule::Edit(_)));
-        let hovered = self.view.mode == Mode::Quick;
-        self.agents.set_edit_shown(edit, hovered, now);
+            && matches!(self.agents.capsule(false, ms), Some(Capsule::Edit(_)));
+        self.agents.show_edit(edit, hovered, now.mono);
     }
 }
 
@@ -488,54 +484,48 @@ fn pick(settings: &AppSettings, system: Lang) -> Lang {
 mod tests {
     use island_agents::{AgentSession, AgentTool};
     use island_core::{MusicState, NotificationItem};
-    use jiff::civil::DateTime;
-    use jiff::tz::TimeZone;
     use serde_json::json;
 
     use super::*;
     use crate::message::Clip;
+    use crate::time::at;
 
-    fn at(text: &str) -> ZonedDateTime {
-        let time: DateTime = text.parse().unwrap();
-        TimeZone::UTC.to_zoned_datetime(time).unwrap()
+    fn start() -> Now {
+        later(0)
     }
 
-    fn start() -> ZonedDateTime {
-        at("2026-12-23T09:00:00")
+    fn ms(now: &Now) -> i64 {
+        now.ms()
     }
 
-    fn ms(now: &ZonedDateTime) -> i64 {
-        now.timestamp().as_millisecond()
-    }
-
-    fn later(by: i64) -> ZonedDateTime {
-        let at = jiff::Timestamp::from_millisecond(ms(&start()) + by).unwrap();
-        at.to_zoned_datetime(TimeZone::UTC)
+    fn later(by: i64) -> Now {
+        // 2026-12-23T09:00Z
+        at(1_798_016_400_000 + by)
     }
 
     fn model(saved: Value) -> Model {
         let get = |key: &str| saved.get(key).cloned();
         let settings = AppSettings::default();
-        Model::load(settings, get, Lang::Zh, ms(&start()), &mut vec![])
+        Model::load(settings, get, Lang::Zh, start().mono, &mut vec![])
     }
 
     fn empty() -> Model {
         model(json!({}))
     }
 
-    fn give(m: &mut Model, event: Event, now: &ZonedDateTime) -> Vec<Command> {
+    fn give(m: &mut Model, event: Event, now: &Now) -> Vec<Command> {
         let mut out = vec![];
         m.receive(event, now, &mut out);
         out
     }
 
-    fn show(m: &mut Model, mode: Mode, hidden: bool, now: &ZonedDateTime) {
+    fn show(m: &mut Model, mode: Mode, hidden: bool, now: &Now) {
         m.view = View {
             mode,
             hidden,
             ..m.view
         };
-        m.settle(ms(now), &mut vec![]);
+        m.settle(now, &mut vec![]);
     }
 
     fn song() -> Event {
@@ -565,7 +555,7 @@ mod tests {
         }])
     }
 
-    fn link(m: &mut Model, now: &ZonedDateTime) {
+    fn link(m: &mut Model, now: &Now) {
         give(m, Event::AgentTools(vec![]), now);
         let tool = AgentTool {
             id: "claude".into(),
@@ -583,7 +573,7 @@ mod tests {
         ] }));
         let owner = |m: &Model| m.owner(ms(&now));
         assert_eq!(owner(&m), None);
-        m.alarms.start(&now);
+        m.alarms.start(now.mono);
         assert_eq!(owner(&m), Some(Owner::Alarm));
         give(&mut m, song(), &now);
         assert_eq!(owner(&m), Some(Owner::Music));
@@ -617,7 +607,7 @@ mod tests {
         assert_eq!(m.nudge(ms(&start())), Some(Nudge::Done));
         assert_eq!(m.tone(ms(&start()), 9), tone::DONE);
         m.tick(&later(2_400), &mut vec![]);
-        assert_eq!(m.next(&later(2_400)), ms(&later(6_000)));
+        assert_eq!(m.wait(&later(2_400)), 3_600);
         m.tick(&later(5_999), &mut vec![]);
         assert!(m.owner(ms(&later(5_999))).is_some());
         m.tick(&later(6_000), &mut vec![]);
@@ -640,13 +630,26 @@ mod tests {
     }
 
     #[test]
-    fn an_alert_leaves_even_if_the_clock_is_set_back() {
-        let mut m = empty();
-        let link = Event::Clipboard(Clip::Text("https://example.com".into()));
-        give(&mut m, link, &start());
-        m.tick(&later(-3_600_000), &mut vec![]);
-        m.tick(&later(-3_600_000 + OFFER_MS), &mut vec![]);
-        assert_eq!(m.alert(), None);
+    fn changing_the_clock_moves_no_deadline() {
+        for clock in [-3_600_000, 3_600_000] {
+            let mut m = empty();
+            let link = Event::Clipboard(Clip::Text("https://example.com".into()));
+            give(&mut m, link, &start());
+            m.alarms.start(start().mono);
+            let moved = |by: i64| Now {
+                wall: later(clock + by).wall,
+                ..later(by)
+            };
+            m.tick(&moved(5_999), &mut vec![]);
+            assert!(matches!(m.alert(), Some(Alert::Offer(_))));
+            assert_eq!(m.wait(&moved(5_999)), 1);
+            m.tick(&moved(6_000), &mut vec![]);
+            assert_eq!(m.alert(), None);
+            m.tick(&moved(599_999), &mut vec![]);
+            assert_eq!(m.alert(), None);
+            m.tick(&moved(600_000), &mut vec![]);
+            assert_eq!(m.alert(), Some(&Alert::Ringing));
+        }
     }
 
     #[test]
@@ -671,7 +674,7 @@ mod tests {
         let mut m = empty();
         give(&mut m, song(), &start());
         m.alarms.set_minutes(1);
-        m.alarms.start(&start());
+        m.alarms.start(start().mono);
         show(&mut m, Mode::Large, false, &start());
         let mut out = vec![];
         m.tick(&later(60_000), &mut out);
@@ -685,7 +688,7 @@ mod tests {
         give(&mut m, Event::Failed(failed, String::new()), &later(61_000));
         m.alarms.stop(&mut out);
         m.view.mode = Mode::Still;
-        m.settle(ms(&later(62_000)), &mut out);
+        m.settle(&later(62_000), &mut out);
         assert_eq!(m.alert(), None);
         assert!(m.music.playing);
     }
@@ -729,13 +732,13 @@ mod tests {
     #[test]
     fn a_running_timer_wakes_on_each_second_shown() {
         let mut m = empty();
-        m.alarms.start(&start());
-        let next = m.next(&later(250));
-        let before = m.alarms.digits(&later(next - ms(&start()) - 1));
-        let after = m.alarms.digits(&later(next - ms(&start())));
+        m.alarms.start(start().mono);
+        let next = 250 + m.wait(&later(250));
+        let before = m.alarms.digits(later(next - 1).mono);
+        let after = m.alarms.digits(later(next).mono);
         assert_ne!(before, after);
-        m.alarms.pause(&later(300));
-        assert_eq!(m.next(&later(300)), ms(&later(60_000)));
+        m.alarms.pause(later(300).mono);
+        assert_eq!(m.wait(&later(300)), 59_700);
     }
 
     #[test]

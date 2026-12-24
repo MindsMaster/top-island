@@ -68,7 +68,7 @@ impl Panel {
             s.act(cx, |model, now, out| {
                 let text = std::mem::take(&mut model.tasks.draft);
                 let count = model.tasks.list.len();
-                model.tasks.add(&text, None, false, now, out);
+                model.tasks.add(&text, None, false, &now.wall, out);
                 model.tasks.list.get(count).map(|t| t.id.clone())
             })
         });
@@ -107,7 +107,7 @@ impl Panel {
 
     fn items(&self, done: bool, cx: &Context<Self>) -> Vec<Item> {
         let store = self.store.read(cx);
-        let (today, lang) = (store.now(cx).date(), store.lang());
+        let (today, lang) = (store.now(cx).wall.date(), store.lang());
         let now = cx.background_executor().now();
         let fresh = self.fresh.as_ref();
         let fresh = fresh.filter(|(_, at)| now.saturating_duration_since(*at) < SHOW);

@@ -186,8 +186,7 @@ impl Panel {
             .on_change(move |at, _, cx| {
                 drop.update(cx, |store, cx| {
                     store.act(cx, |model, now, out| {
-                        let ms = now.timestamp().as_millisecond();
-                        model.music.seek(*at as i64, ms, out);
+                        model.music.seek(*at as i64, now, out);
                     });
                 });
             })
@@ -215,7 +214,7 @@ impl Panel {
                     .on_click(move |_, _, cx| {
                         toggle.update(cx, |store, cx| {
                             store.act(cx, |model, now, out| {
-                                model.music.toggle(now.timestamp().as_millisecond(), out);
+                                model.music.toggle(now, out);
                             });
                         });
                     }),

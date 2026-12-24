@@ -121,7 +121,7 @@ const STATES: [Step; 27] = [
     ("胶囊暂停", |s| {
         alone(s);
         count(s, 25, 730);
-        s.data(|store, cx| store.act(cx, |model, now, _| model.alarms.pause(now)));
+        s.data(|store, cx| store.act(cx, |model, now, _| model.alarms.pause(now.mono)));
         s.settle();
     }),
     ("胶囊满十小时", |s| {
@@ -239,8 +239,7 @@ fn count(s: &mut Stage, minutes: u32, left: i64) {
         store.act(cx, |model, now, _| {
             let passed = i64::from(minutes) * 60 - left;
             model.alarms.set_minutes(minutes);
-            let start = now.saturating_sub(jiff::SignedDuration::from_secs(passed));
-            model.alarms.start(&start);
+            model.alarms.start(now.mono + -passed * 1000);
         });
     });
     s.settle();

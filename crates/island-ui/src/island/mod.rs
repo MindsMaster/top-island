@@ -290,10 +290,7 @@ impl Island {
         self.hovered = inside;
         self.timer = None;
         self.store.update(cx, |store, cx| {
-            store.act(cx, |model, now, _| {
-                let now = now.timestamp().as_millisecond();
-                model.notices.hover_popup(inside, now);
-            });
+            store.act(cx, |model, _, _| model.view.hovered = inside);
         });
         if self.mode == Mode::Large {
             return;
@@ -380,6 +377,7 @@ impl Island {
         let view = View {
             mode: self.mode,
             hidden: self.away(),
+            hovered: self.hovered,
             page: self.shown,
         };
         self.store.update(cx, |store, cx| {
@@ -440,7 +438,7 @@ impl Island {
             };
         let urgent = model.urgent();
         let nudge = model.nudge(ms).filter(|_| self.mode != Mode::Large);
-        let tone = model.tone(ms, read.now(cx).hour());
+        let tone = model.tone(ms, read.now(cx).wall.hour());
         let vivid = read.skin(tone).vivid;
 
         let hidden = self.hidden();

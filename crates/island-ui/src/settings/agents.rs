@@ -59,7 +59,7 @@ impl Agents {
             .on_click(move |_, _, cx| {
                 copy.update(cx, |store, cx| {
                     store.act(cx, |model, now, out| {
-                        model.setup.copy(now.timestamp().as_millisecond(), out);
+                        model.setup.copy(now.mono, out);
                     });
                 });
             })

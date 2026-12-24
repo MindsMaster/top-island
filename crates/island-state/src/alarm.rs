@@ -7,7 +7,7 @@ use serde_json::{json, Map, Value};
 
 use crate::message::Sound;
 use crate::tasks::{entries, fresh_id, Source};
-use crate::{Command, Lang};
+use crate::{Command, Lang, Mono, Now};
 
 pub const KEY: &str = "alarmData";
 pub const MAX_MINUTES: u32 = 720;
@@ -105,7 +105,7 @@ impl Ringing {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Countdown {
     total: i64,
-    end: i64,
+    end: Mono,
     /// 暂停时剩余的毫秒
     held: Option<i64>,
 }
@@ -125,8 +125,8 @@ pub struct Alarms {
     pub ringing: Option<Ringing>,
     system: Vec<Sound>,
     fired: HashMap<String, DateTime>,
-    quiet_at: Option<i64>,
-    snoozed: Vec<(i64, Ringing)>,
+    quiet_at: Option<Mono>,
+    snoozed: Vec<(Mono, Ringing)>,
 }
 
 impl Alarms {
@@ -247,17 +247,16 @@ impl Alarms {
         self.minutes = minutes.clamp(1, MAX_MINUTES);
     }
 
-    pub fn start(&mut self, now: &ZonedDateTime) {
+    pub fn start(&mut self, now: Mono) {
         let total = i64::from(self.minutes) * MINUTE;
         self.countdown = Some(Countdown {
             total,
-            end: now.timestamp().as_millisecond() + total,
+            end: now + total,
             held: None,
         });
     }
 
-    pub fn pause(&mut self, now: &ZonedDateTime) {
-        let now = now.timestamp().as_millisecond();
+    pub fn pause(&mut self, now: Mono) {
         if let Some(c) = &mut self.countdown {
             match c.held.take() {
                 Some(left) => c.end = now + left,
@@ -270,20 +269,20 @@ impl Alarms {
         self.countdown = None;
     }
 
-    pub fn left(&self, now: &ZonedDateTime) -> i64 {
+    pub fn left(&self, now: Mono) -> i64 {
         match self.countdown {
             None => i64::from(self.minutes) * MINUTE,
             Some(Countdown { held: Some(ms), .. }) => ms,
-            Some(c) => (c.end - now.timestamp().as_millisecond()).max(0),
+            Some(c) => (c.end - now).max(0),
         }
     }
 
-    pub fn progress(&self, now: &ZonedDateTime) -> f32 {
+    pub fn progress(&self, now: Mono) -> f32 {
         self.countdown
             .map_or(0.0, |c| 1.0 - self.left(now) as f32 / c.total as f32)
     }
 
-    pub fn digits(&self, now: &ZonedDateTime) -> String {
+    pub fn digits(&self, now: Mono) -> String {
         let s = (self.left(now) + 999) / 1000;
         let (h, m, s) = (s / 3600, s / 60 % 60, s % 60);
         if h > 0 {
@@ -293,12 +292,11 @@ impl Alarms {
         }
     }
 
-    pub fn snooze(&mut self, now: &ZonedDateTime, out: &mut Vec<Command>) {
+    pub fn snooze(&mut self, now: Mono, out: &mut Vec<Command>) {
         if let Some(ringing) = self.ringing.clone() {
             self.stop(out);
             if ringing.live(&self.list) {
-                self.snoozed
-                    .push((now.timestamp().as_millisecond() + SNOOZE, ringing));
+                self.snoozed.push((now + SNOOZE, ringing));
             }
         }
     }
@@ -310,49 +308,45 @@ impl Alarms {
         }
     }
 
-    pub fn next(&self, now: &ZonedDateTime) -> Option<i64> {
+    pub fn due(&self) -> Option<Mono> {
         let running = self.countdown.filter(|c| !c.paused());
         let once = [
             self.quiet_at,
             self.snoozed.iter().map(|(at, _)| *at).min(),
             running.map(|c| c.end),
         ];
-        let alarms = self
-            .list
-            .iter()
-            .filter_map(|a| a.next(now, self.fired.get(&a.id)));
-        once.into_iter().flatten().chain(alarms).min()
+        once.into_iter().flatten().min()
     }
 
-    pub fn tick(&mut self, now: &ZonedDateTime, out: &mut Vec<Command>) {
-        let ms = now.timestamp().as_millisecond();
-        self.quiet_at = self.quiet_at.map(|at| at.min(ms + RING));
-        for (at, _) in &mut self.snoozed {
-            *at = (*at).min(ms + SNOOZE);
-        }
-        if let Some(c) = &mut self.countdown {
-            c.end = c.end.min(ms + c.total);
-        }
-        if self.quiet_at.is_some_and(|at| at <= ms) {
+    pub fn next(&self, now: &ZonedDateTime) -> Option<i64> {
+        self.list
+            .iter()
+            .filter_map(|a| a.next(now, self.fired.get(&a.id)))
+            .min()
+    }
+
+    pub fn tick(&mut self, now: &Now, out: &mut Vec<Command>) {
+        let (wall, mono) = (&now.wall, now.mono);
+        if self.quiet_at.is_some_and(|at| at <= mono) {
             self.stop(out);
         }
         // 同时到点后者覆盖
         let mut ringing = None;
-        for (_, late) in self.snoozed.extract_if(.., |(at, _)| *at <= ms) {
+        for (_, late) in self.snoozed.extract_if(.., |(at, _)| *at <= mono) {
             ringing = Some(late);
         }
         if self
             .countdown
-            .take_if(|c| !c.paused() && c.end <= ms)
+            .take_if(|c| !c.paused() && c.end <= mono)
             .is_some()
         {
             ringing = Some(Ringing::Countdown);
         }
         for a in &self.list {
-            if a.next(now, self.fired.get(&a.id))
-                .is_some_and(|at| at <= ms)
+            if a.next(wall, self.fired.get(&a.id))
+                .is_some_and(|at| at <= now.ms())
             {
-                let minute = now.date().at(now.hour(), now.minute(), 0, 0);
+                let minute = wall.date().at(wall.hour(), wall.minute(), 0, 0);
                 self.fired.insert(a.id.clone(), minute);
                 ringing = Some(Ringing::Alarm {
                     id: a.id.clone(),
@@ -363,7 +357,7 @@ impl Alarms {
         }
         if ringing.is_some() {
             self.ringing = ringing;
-            self.quiet_at = Some(ms + RING);
+            self.quiet_at = Some(mono + RING);
             if let Some(sound) = &self.sound {
                 out.push(Command::Ring(Some(sound.path.clone())));
             }
@@ -374,11 +368,12 @@ impl Alarms {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::time::wake;
 
     const NEW_YORK: &str = "America/New_York";
 
-    fn at(text: &str) -> ZonedDateTime {
-        zoned(text, "Asia/Shanghai")
+    fn at(text: &str) -> Now {
+        wake(zoned(text, "Asia/Shanghai"))
     }
 
     fn zoned(text: &str, tz: &str) -> ZonedDateTime {
@@ -433,7 +428,7 @@ mod tests {
             { "id": "c", "time": "07:00", "days": [900] }], "sound": "x" });
         let a = Alarms::load(Some(&raw));
         assert_eq!((a.list.len(), &a.sound), (1, &None));
-        assert_eq!(a.next(&at("2026-12-23T07:00")), None);
+        assert_eq!(a.next(&at("2026-12-23T07:00").wall), None);
         assert!(Alarms::load(Some(&json!([]))).list.is_empty());
     }
 
@@ -464,7 +459,7 @@ mod tests {
         let mut out = vec![];
         a.preview(&mut out);
         assert!(matches!(&out[..], [Command::Preview(_)]));
-        a.start(&at("2026-12-23T09:00"));
+        a.start(at("2026-12-23T09:00").mono);
         a.tick(&at("2026-12-23T09:10"), &mut vec![]);
         out.clear();
         a.preview(&mut out);
@@ -475,8 +470,8 @@ mod tests {
     fn rings_once_in_its_minute_then_the_next_day() {
         let mut a = alarms(&[("a", "07:30", &[])]);
         assert_eq!(
-            a.next(&at("2026-12-31T08:00")),
-            Some(ms(&at("2027-01-01T07:30")))
+            a.next(&at("2026-12-31T08:00").wall),
+            Some(ms(&at("2027-01-01T07:30").wall))
         );
         let mut out = vec![];
         a.tick(&at("2026-12-31T07:29:59"), &mut out);
@@ -490,8 +485,8 @@ mod tests {
         a.tick(&at("2026-12-31T07:30:40"), &mut out);
         assert_eq!(out, [ring(), Command::Ring(None)]);
         assert_eq!(
-            a.next(&at("2026-12-31T07:30:40")),
-            Some(ms(&at("2027-01-01T07:30")))
+            a.next(&at("2026-12-31T07:30:40").wall),
+            Some(ms(&at("2027-01-01T07:30").wall))
         );
     }
 
@@ -508,17 +503,17 @@ mod tests {
         // 12-23 为周三
         let a = alarms(&[("a", "07:30", &[0])]);
         assert_eq!(
-            a.next(&at("2026-12-23T07:30")),
-            Some(ms(&at("2026-12-27T07:30")))
+            a.next(&at("2026-12-23T07:30").wall),
+            Some(ms(&at("2026-12-27T07:30").wall))
         );
         let mut a = alarms(&[("a", "07:30", &[3])]);
         a.tick(&at("2026-12-23T07:30"), &mut vec![]);
         assert!(a.ringing.is_some());
-        assert_eq!(a.next(&at("2026-12-23T07:32")).max(a.quiet_at), a.quiet_at);
+        assert!(a.due().is_some());
         a.stop(&mut vec![]);
         assert_eq!(
-            a.next(&at("2026-12-23T07:32")),
-            Some(ms(&at("2026-12-30T07:30")))
+            a.next(&at("2026-12-23T07:32").wall),
+            Some(ms(&at("2026-12-30T07:30").wall))
         );
     }
 
@@ -542,9 +537,9 @@ mod tests {
             a.next(&first.checked_add(30.minutes()).unwrap()),
             Some(ms(&second))
         );
-        a.tick(&first, &mut vec![]);
+        a.tick(&wake(first), &mut vec![]);
         a.stop(&mut vec![]);
-        a.tick(&second, &mut vec![]);
+        a.tick(&wake(second.clone()), &mut vec![]);
         assert!(a.ringing.is_none());
         assert_eq!(
             a.next(&second),
@@ -557,7 +552,7 @@ mod tests {
         let mut a = alarms(&[("a", "07:30", &[]), ("b", "07:30", &[])]);
         a.list[1].label = Some("起床".into());
         a.minutes = 30;
-        a.start(&at("2026-12-23T07:00"));
+        a.start(at("2026-12-23T07:00").mono);
         let mut out = vec![];
         a.tick(&at("2026-12-23T07:30"), &mut out);
         assert_eq!(
@@ -576,7 +571,7 @@ mod tests {
         let mut out = vec![];
         a.tick(&at("2026-12-23T07:30"), &mut out);
         let quiet = at("2026-12-23T07:31");
-        assert_eq!(a.next(&at("2026-12-23T07:30:01")), Some(ms(&quiet)));
+        assert_eq!(a.due(), Some(quiet.mono));
         a.tick(&quiet, &mut out);
         assert!(a.ringing.is_none());
         assert_eq!(out, [ring(), Command::Ring(None)]);
@@ -587,17 +582,17 @@ mod tests {
         let mut a = alarms(&[("a", "23:55", &[])]);
         a.tick(&at("2026-12-31T23:55"), &mut vec![]);
         let mut out = vec![];
-        a.snooze(&at("2026-12-31T23:55:10"), &mut out);
+        a.snooze(at("2026-12-31T23:55:10").mono, &mut out);
         assert_eq!(
             (a.ringing.is_none(), &out[..]),
             (true, &[Command::Ring(None)][..])
         );
         let back = at("2027-01-01T00:05:10");
-        assert_eq!(a.next(&at("2026-12-31T23:56")), Some(ms(&back)));
+        assert_eq!(a.due(), Some(back.mono));
         a.tick(&back, &mut out);
         assert_eq!(label(&a).as_deref(), Some("闹钟 23:55"));
         a.stop(&mut out);
-        assert_eq!(a.next(&back), Some(ms(&at("2027-01-01T23:55"))));
+        assert_eq!(a.next(&back.wall), Some(ms(&at("2027-01-01T23:55").wall)));
     }
 
     #[test]
@@ -606,19 +601,19 @@ mod tests {
         a.set_minutes(0);
         assert_eq!(a.minutes, 1);
         a.set_minutes(900);
-        assert_eq!(a.digits(&at("2026-12-23T09:00")), "12:00:00");
+        assert_eq!(a.digits(at("2026-12-23T09:00").mono), "12:00:00");
         a.set_minutes(10);
-        a.start(&at("2026-12-23T23:55"));
-        a.pause(&at("2026-12-23T23:59:59"));
+        a.start(at("2026-12-23T23:55").mono);
+        a.pause(at("2026-12-23T23:59:59").mono);
         let later = at("2026-12-24T03:00");
-        assert_eq!((a.digits(&later).as_str(), a.next(&later)), ("05:01", None));
+        assert_eq!((a.digits(later.mono).as_str(), a.due()), ("05:01", None));
         assert!(a.countdown.unwrap().paused());
-        a.pause(&later);
-        assert!((a.progress(&at("2026-12-24T03:00:01")) - 0.5).abs() < 1e-6);
+        a.pause(later.mono);
+        assert!((a.progress(at("2026-12-24T03:00:01").mono) - 0.5).abs() < 1e-6);
         let mut out = vec![];
         a.tick(&at("2026-12-24T03:05:01"), &mut out);
         assert_eq!(label(&a).as_deref(), Some("倒计时已结束"));
-        assert_eq!(a.digits(&later), "10:00");
+        assert_eq!(a.digits(later.mono), "10:00");
         assert_eq!(out, [ring()]);
     }
 
@@ -626,14 +621,11 @@ mod tests {
     fn digits_round_up() {
         let mut a = alarms(&[]);
         let now = at("2026-12-23T09:00");
-        a.start(&now);
-        assert_eq!(
-            a.digits(&now.checked_add(1.milliseconds()).unwrap()),
-            "10:00"
-        );
-        assert_eq!(a.digits(&now.checked_add(1.second()).unwrap()), "09:59");
+        a.start(now.mono);
+        assert_eq!(a.digits(now.mono + 1), "10:00");
+        assert_eq!(a.digits(now.mono + 1_000), "09:59");
         a.cancel();
-        assert_eq!(a.progress(&now), 0.0);
+        assert_eq!(a.progress(now.mono), 0.0);
     }
 
     #[test]
@@ -646,7 +638,7 @@ mod tests {
             jiff::civil::time(7, 5, 0, 0),
             " 早 ",
             vec![5, 1],
-            &now,
+            &now.wall,
             &mut out,
         );
         assert_eq!(
@@ -659,7 +651,7 @@ mod tests {
             jiff::civil::time(6, 0, 0, 0),
             "",
             vec![],
-            &now,
+            &now.wall,
             &mut out,
         );
         assert_eq!((a.list[0].id.as_str(), a.list[0].enabled), ("a", true));
@@ -674,11 +666,11 @@ mod tests {
         for time in ["07:30", "07:35"] {
             let now = at(&format!("2026-12-23T{time}"));
             a.tick(&now, &mut vec![]);
-            a.snooze(&now, &mut vec![]);
+            a.snooze(now.mono, &mut vec![]);
         }
         for (time, want) in [("07:40", "闹钟 07:30"), ("07:45", "闹钟 07:35")] {
             let now = at(&format!("2026-12-23T{time}"));
-            assert_eq!(a.next(&at("2026-12-23T07:36")), Some(ms(&now)));
+            assert_eq!(a.due(), Some(now.mono));
             a.tick(&now, &mut vec![]);
             assert_eq!(label(&a).as_deref(), Some(want));
             a.stop(&mut vec![]);
@@ -687,25 +679,21 @@ mod tests {
     }
 
     #[test]
-    fn a_clock_set_back_never_makes_a_wait_longer() {
-        let mut a = alarms(&[("a", "17:00", &[])]);
-        let (now, back) = (at("2026-12-23T17:00"), at("2026-12-23T09:00"));
-        let after = |minutes: i64| back.checked_add(minutes.minutes()).unwrap();
-        a.start(&now);
-        a.tick(&now, &mut vec![]);
-        a.tick(&back, &mut vec![]);
-        assert_eq!(
-            (a.digits(&back).as_str(), a.progress(&back)),
-            ("10:00", 0.0)
-        );
-        a.tick(&after(1), &mut vec![]);
-        assert!(a.ringing.is_none());
-        a.cancel();
-        a.ringing = Some(Ringing::Countdown);
-        a.snooze(&now, &mut vec![]);
-        a.tick(&back, &mut vec![]);
-        a.tick(&after(10), &mut vec![]);
-        assert_eq!(a.ringing, Some(Ringing::Countdown));
+    fn changing_the_clock_leaves_waits_alone() {
+        for hours in [-5, 5] {
+            let mut a = alarms(&[]);
+            let mut now = at("2026-12-23T17:00");
+            a.start(now.mono);
+            now.wall = now.wall.checked_add(hours.hours()).unwrap();
+            now.mono = now.mono + 1_000;
+            a.tick(&now, &mut vec![]);
+            assert_eq!(a.digits(now.mono), "09:59");
+            now.mono = now.mono + 10 * MINUTE;
+            a.tick(&now, &mut vec![]);
+            assert_eq!(a.ringing, Some(Ringing::Countdown));
+            a.snooze(now.mono, &mut vec![]);
+            assert_eq!(a.due(), Some(now.mono + SNOOZE));
+        }
     }
 
     #[test]
@@ -715,7 +703,7 @@ mod tests {
             for time in ["07:30", "07:35"] {
                 let now = at(&format!("2026-12-23T{time}"));
                 a.tick(&now, &mut vec![]);
-                a.snooze(&now, &mut vec![]);
+                a.snooze(now.mono, &mut vec![]);
             }
             if delete {
                 a.remove("a", &mut vec![]);
@@ -742,7 +730,7 @@ mod tests {
                 a.toggle("a", &mut vec![]);
             }
             let mut out = vec![];
-            a.snooze(&now, &mut out);
+            a.snooze(now.mono, &mut out);
             assert_eq!(out, [Command::Ring(None)]);
             a.tick(&at("2026-12-23T07:40"), &mut vec![]);
             assert!(a.ringing.is_none());

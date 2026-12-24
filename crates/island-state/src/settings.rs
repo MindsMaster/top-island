@@ -2,7 +2,7 @@ use island_agents::AgentTool;
 pub use island_core::settings::*;
 
 use crate::message::{IntegrationStatus, Section, WechatKey};
-use crate::{Command, Event, Lang};
+use crate::{Command, Event, Lang, Mono};
 
 pub const MAX_CITIES: usize = 5;
 
@@ -47,8 +47,8 @@ pub struct Setup {
     pub reset: Reset,
     pub install_failed: bool,
     waited: bool,
-    copied: Option<(bool, i64)>,
-    linked: Option<(String, i64)>,
+    copied: Option<(bool, Mono)>,
+    linked: Option<(String, Mono)>,
     asked: String,
     grants: Vec<(String, Grant)>,
 }
@@ -73,7 +73,7 @@ impl Default for Setup {
 }
 
 impl Setup {
-    pub fn copy(&mut self, now: i64, out: &mut Vec<Command>) {
+    pub fn copy(&mut self, now: Mono, out: &mut Vec<Command>) {
         self.waited = self.waiting;
         self.waiting = true;
         self.copied = Some((true, now + RESULT_MS));
@@ -122,7 +122,7 @@ impl Setup {
     }
 
     /// known 为此前的工具
-    pub fn hear(&mut self, event: &Event, known: Option<&[AgentTool]>, now: i64) {
+    pub fn hear(&mut self, event: &Event, known: Option<&[AgentTool]>, now: Mono) {
         match event {
             Event::AgentTools(tools) => {
                 let Some(known) = known else {
@@ -157,7 +157,7 @@ impl Setup {
         }
     }
 
-    fn fail(&mut self, command: &Command, now: i64) {
+    fn fail(&mut self, command: &Command, now: Mono) {
         match command {
             Command::CopyAgentPrompt => {
                 self.waiting = self.waited;
@@ -173,17 +173,13 @@ impl Setup {
         }
     }
 
-    pub fn next(&self) -> Option<i64> {
+    pub fn next(&self) -> Option<Mono> {
         let copied = self.copied.map(|(_, due)| due);
         let linked = self.linked.as_ref().map(|(_, due)| *due);
         copied.into_iter().chain(linked).min()
     }
 
-    pub fn tick(&mut self, now: i64) {
-        self.copied = self.copied.map(|(ok, at)| (ok, at.min(now + RESULT_MS)));
-        if let Some((_, due)) = &mut self.linked {
-            *due = (*due).min(now + LINKED_MS);
-        }
+    pub fn tick(&mut self, now: Mono) {
         self.copied.take_if(|(_, due)| *due <= now);
         self.linked.take_if(|(_, due)| *due <= now);
     }
@@ -245,27 +241,31 @@ mod tests {
     #[test]
     fn copying_waits_until_a_new_tool_shows_up() {
         let (mut s, mut out) = (Setup::default(), vec![]);
-        s.hear(&Event::AgentTools(vec![tool("old")]), None, 0);
+        s.hear(&Event::AgentTools(vec![tool("old")]), None, Mono(0));
         assert_eq!(s.linked(), None);
-        s.copy(0, &mut out);
+        s.copy(Mono(0), &mut out);
         assert_eq!(out, [Command::CopyAgentPrompt]);
         assert_eq!((s.waiting, s.copied()), (true, Some(true)));
-        s.tick(RESULT_MS - 1);
-        assert_eq!((s.copied(), s.next()), (Some(true), Some(RESULT_MS)));
-        s.tick(RESULT_MS);
+        s.tick(Mono(RESULT_MS - 1));
+        assert_eq!((s.copied(), s.next()), (Some(true), Some(Mono(RESULT_MS))));
+        s.tick(Mono(RESULT_MS));
         assert_eq!((s.waiting, s.copied(), s.next()), (true, None, None));
-        s.hear(&Event::AgentTools(vec![tool("codex")]), Some(&[]), 5_000);
+        s.hear(
+            &Event::AgentTools(vec![tool("codex")]),
+            Some(&[]),
+            Mono(5_000),
+        );
         assert_eq!((s.waiting, s.linked()), (false, Some("CODEX")));
-        s.tick(5_000 + LINKED_MS);
+        s.tick(Mono(5_000 + LINKED_MS));
         assert_eq!(s.linked(), None);
     }
 
     #[test]
     fn second_tool_joins_without_a_greeting() {
         let mut s = Setup::default();
-        s.copy(0, &mut vec![]);
+        s.copy(Mono(0), &mut vec![]);
         let both = Event::AgentTools(vec![tool("a"), tool("b")]);
-        s.hear(&both, Some(&[tool("a")]), 0);
+        s.hear(&both, Some(&[tool("a")]), Mono(0));
         assert_eq!((s.waiting, s.linked()), (false, None));
     }
 
@@ -273,12 +273,12 @@ mod tests {
     fn failed_copy_takes_the_waiting_back() {
         let mut s = Setup::default();
         let bad = failed(Command::CopyAgentPrompt, "error.io");
-        s.copy(0, &mut vec![]);
-        s.hear(&bad, None, 10);
+        s.copy(Mono(0), &mut vec![]);
+        s.hear(&bad, None, Mono(10));
         assert_eq!((s.waiting, s.copied()), (false, Some(false)));
-        s.copy(20, &mut vec![]);
-        s.copy(30, &mut vec![]);
-        s.hear(&bad, None, 40);
+        s.copy(Mono(20), &mut vec![]);
+        s.copy(Mono(30), &mut vec![]);
+        s.hear(&bad, None, Mono(40));
         assert!(s.waiting);
     }
 
@@ -287,18 +287,22 @@ mod tests {
         let mut s = Setup::default();
         s.search("上", Lang::Zh, &mut vec![]);
         s.search("上海", Lang::Zh, &mut vec![]);
-        s.hear(&Event::Cities("上".into(), vec![city("x")]), None, 0);
+        s.hear(&Event::Cities("上".into(), vec![city("x")]), None, Mono(0));
         assert_eq!((s.find, s.found.len()), (Find::Busy, 0));
-        s.hear(&Event::Cities("上海".into(), vec![city("a")]), None, 0);
+        s.hear(
+            &Event::Cities("上海".into(), vec![city("a")]),
+            None,
+            Mono(0),
+        );
         assert_eq!((s.find, s.found.len()), (Find::Done, 1));
         s.search("京", Lang::Zh, &mut vec![]);
         assert_eq!(s.found.len(), 1);
-        s.hear(&Event::Cities("京".into(), vec![]), None, 0);
+        s.hear(&Event::Cities("京".into(), vec![]), None, Mono(0));
         let lost = failed(Command::SearchCity("京".into(), Lang::Zh), "error.network");
-        s.hear(&lost, None, 0);
+        s.hear(&lost, None, Mono(0));
         assert_eq!((s.find, s.found.len()), (Find::Failed, 0));
         s.forget();
-        s.hear(&lost, None, 0);
+        s.hear(&lost, None, Mono(0));
         assert_eq!(s.find, Find::Idle);
     }
 
@@ -307,13 +311,13 @@ mod tests {
         let mut s = Setup::default();
         s.ask_grant("kugou", &mut vec![]);
         for _ in 0..3 {
-            s.hear(&players(IntegrationStatus::NoPermission), None, 0);
+            s.hear(&players(IntegrationStatus::NoPermission), None, Mono(0));
             assert_eq!(s.grant("kugou"), Some(Grant::Asking));
         }
-        s.hear(&granted("kugou", Grant::Granted), None, 0);
-        s.hear(&players(IntegrationStatus::NoPermission), None, 0);
+        s.hear(&granted("kugou", Grant::Granted), None, Mono(0));
+        s.hear(&players(IntegrationStatus::NoPermission), None, Mono(0));
         assert_eq!(s.grant("kugou"), Some(Grant::Granted));
-        s.hear(&players(IntegrationStatus::Installed), None, 0);
+        s.hear(&players(IntegrationStatus::Installed), None, Mono(0));
         assert_eq!(s.grant("kugou"), None);
     }
 
@@ -325,8 +329,8 @@ mod tests {
             let mut out = vec![];
             s.ask_grant("kugou", &mut out);
             assert_eq!(out, std::slice::from_ref(&ask));
-            s.hear(&granted("kugou", want), None, 0);
-            s.hear(&players(IntegrationStatus::NoPermission), None, 0);
+            s.hear(&granted("kugou", want), None, Mono(0));
+            s.hear(&players(IntegrationStatus::NoPermission), None, Mono(0));
             assert_eq!(s.grant("kugou"), Some(want));
         }
     }
@@ -335,12 +339,12 @@ mod tests {
     fn only_a_new_key_changes_whether_there_is_one() {
         for (start, had) in [(WechatKey::Ready, true), (WechatKey::Missing, false)] {
             let mut s = Setup::default();
-            s.hear(&Event::WechatKey(start), None, 0);
+            s.hear(&Event::WechatKey(start), None, Mono(0));
             for step in [WechatKey::Working, WechatKey::Failed("no-account".into())] {
-                s.hear(&Event::WechatKey(step), None, 0);
+                s.hear(&Event::WechatKey(step), None, Mono(0));
                 assert_eq!(s.has_key, had);
             }
-            s.hear(&Event::WechatKey(WechatKey::Ready), None, 0);
+            s.hear(&Event::WechatKey(WechatKey::Ready), None, Mono(0));
             assert!(s.has_key);
         }
     }
@@ -361,16 +365,5 @@ mod tests {
         assert_eq!((ids(&w).as_str(), w.active.as_str()), ("ba", "b"));
         remove_city(&mut w, "b");
         assert_eq!((ids(&w).as_str(), w.active.as_str()), ("a", "auto"));
-    }
-
-    #[test]
-    fn results_leave_even_if_the_clock_is_set_back() {
-        let mut s = Setup::default();
-        let now = 3_600_000;
-        s.copy(now, &mut vec![]);
-        s.hear(&Event::AgentTools(vec![tool("codex")]), Some(&[]), now);
-        s.tick(0);
-        s.tick(LINKED_MS);
-        assert_eq!((s.copied(), s.linked()), (None, None));
     }
 }

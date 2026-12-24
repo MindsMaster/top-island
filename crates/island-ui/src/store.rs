@@ -8,7 +8,7 @@ use island_core::AppSettings;
 use island_state::message::Section;
 use island_state::notices::Notice;
 use island_state::tone::Tone;
-use island_state::{Command, Event, Lang, Model, Page};
+use island_state::{Command, Event, Lang, Model, Mono, Now, Page};
 use jiff::ZonedDateTime;
 use serde_json::Value;
 
@@ -18,24 +18,35 @@ use crate::look::{Look, Skin};
 /// 长过音乐页变空的淡出
 const PARTING: Duration = Duration::from_millis(600);
 
+/// 测试里假定已开机的时长
+const UPTIME: Duration = Duration::from_secs(86_400);
+
 /// 测试里时间跟着虚拟时钟走
 #[derive(Debug, Clone)]
 pub enum Clock {
-    System,
+    /// 开机至今 前者含睡眠 后者不含
+    System(fn() -> (Duration, Duration)),
     Fixed(ZonedDateTime, Instant),
 }
 
 impl Clock {
-    fn now(&self, cx: &App) -> ZonedDateTime {
-        match self {
-            Self::System => ZonedDateTime::now(),
+    fn now(&self, cx: &App) -> Now {
+        let (wall, (total, awake)) = match self {
+            Self::System(uptime) => (ZonedDateTime::now(), uptime()),
             Self::Fixed(start, at) => {
                 let passed = cx
                     .background_executor()
                     .now()
                     .saturating_duration_since(*at);
-                start.saturating_add(jiff::SignedDuration::try_from(passed).unwrap_or_default())
+                let gone = jiff::SignedDuration::try_from(passed).unwrap_or_default();
+                let uptime = UPTIME + passed;
+                (start.saturating_add(gone), (uptime, uptime))
             }
+        };
+        Now {
+            wall,
+            mono: Mono(total.as_millis() as i64),
+            awake,
         }
     }
 }
@@ -74,7 +85,7 @@ impl Store {
         cx: &mut Context<Self>,
     ) -> Self {
         let mut out = Vec::new();
-        let now = clock.now(cx).timestamp().as_millisecond();
+        let now = clock.now(cx).mono;
         let model = Model::load(settings, saved, system, now, &mut out);
         let look = pick(&model, light);
         cx.set_global(look);
@@ -102,12 +113,12 @@ impl Store {
         this
     }
 
-    pub fn now(&self, cx: &App) -> ZonedDateTime {
+    pub fn now(&self, cx: &App) -> Now {
         self.clock.now(cx)
     }
 
     pub fn ms(&self, cx: &App) -> i64 {
-        self.now(cx).timestamp().as_millisecond()
+        self.now(cx).ms()
     }
 
     pub fn lang(&self) -> Lang {
@@ -117,13 +128,12 @@ impl Store {
     pub fn act<R>(
         &mut self,
         cx: &mut Context<Self>,
-        then: impl FnOnce(&mut Model, &ZonedDateTime, &mut Vec<Command>) -> R,
+        then: impl FnOnce(&mut Model, &Now, &mut Vec<Command>) -> R,
     ) -> R {
         let now = self.now(cx);
         let mut out = Vec::new();
         let result = then(&mut self.model, &now, &mut out);
-        self.model
-            .settle(now.timestamp().as_millisecond(), &mut out);
+        self.model.settle(&now, &mut out);
         self.after(out, cx);
         result
     }
@@ -158,8 +168,8 @@ impl Store {
 
     pub fn page_skin(&self, page: Page, cx: &App) -> Skin {
         let now = self.now(cx);
-        let ms = now.timestamp().as_millisecond();
-        self.look.skin(self.model.page_tone(page, ms, now.hour()))
+        self.look
+            .skin(self.model.page_tone(page, now.ms(), now.wall.hour()))
     }
 
     pub fn skin(&self, tone: Tone) -> Skin {
@@ -251,10 +261,9 @@ impl Store {
     }
 
     fn schedule(&mut self, cx: &mut Context<Self>) {
-        let now = self.now(cx);
-        let wait = self.model.next(&now) - now.timestamp().as_millisecond();
+        let wait = self.model.wait(&self.now(cx));
         self.timer = Some(cx.spawn(async move |this, cx| {
-            let wait = Duration::from_millis(wait.max(1) as u64);
+            let wait = Duration::from_millis(wait as u64);
             cx.background_executor().timer(wait).await;
             let _ = this.update(cx, Self::wake);
         }));

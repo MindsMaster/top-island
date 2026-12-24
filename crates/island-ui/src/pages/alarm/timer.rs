@@ -2,6 +2,7 @@ use gpui::prelude::*;
 use gpui::{div, px, relative, App, Context, Div, Entity, FontWeight, Window};
 use island_state::alarm::{Alarms, MAX_MINUTES};
 use island_state::tone::TIMER;
+use island_state::Mono;
 
 use super::{reading, remain};
 use crate::look::{Look, Skin};
@@ -45,9 +46,9 @@ impl Timer {
         }
     }
 
-    fn act(&self, cx: &mut App, then: impl FnOnce(&mut Alarms, &jiff::ZonedDateTime)) {
+    fn act(&self, cx: &mut App, then: impl FnOnce(&mut Alarms, Mono)) {
         self.store.update(cx, |store, cx| {
-            store.act(cx, |model, now, _| then(&mut model.alarms, now));
+            store.act(cx, |model, now, _| then(&mut model.alarms, now.mono));
         });
     }
 
@@ -121,7 +122,7 @@ impl Timer {
                     ),
             );
         }
-        let long = alarms.digits(&store.now(cx)).len() > 7;
+        let long = alarms.digits(store.now(cx).mono).len() > 7;
         let time = remain(reading(store, cx), if long { 40.0 } else { 48.0 });
         if alarms.countdown.is_some() {
             return line.items_center().child(time);
@@ -220,7 +221,7 @@ impl Render for Timer {
         let skin = store.skin(TIMER);
         let running = alarms.countdown.is_some();
         if running {
-            self.left = 1.0 - alarms.progress(&store.now(cx));
+            self.left = 1.0 - alarms.progress(store.now(cx).mono);
         }
         self.going.aim(if running { FULL } else { 0.0 }, SWAP, now);
         if !self.going.settled() {

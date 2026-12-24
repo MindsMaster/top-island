@@ -12,6 +12,7 @@ use island_state::tasks::Month;
 use island_state::{alarm::Alarms, clipboard::Clipboard, notices::Notices, tasks::Tasks, *};
 use jiff::{civil, tz::TimeZone, Timestamp, ZonedDateTime};
 use serde_json::{json, Value};
+use std::time::Duration;
 
 struct Rng(u64);
 impl Rng {
@@ -292,27 +293,30 @@ fn event(r: &mut Rng, m: &Model, now: &ZonedDateTime) -> Event {
     }
 }
 
-fn act(r: &mut Rng, m: &mut Model, now: &ZonedDateTime, out: &mut Vec<Command>) {
-    let ms = now.timestamp().as_millisecond();
+fn act(r: &mut Rng, m: &mut Model, now: &Now, out: &mut Vec<Command>) {
+    let (ms, mono) = (now.ms(), now.mono);
     let pick = |r: &mut Rng, n: usize| (n > 0).then(|| r.n(n as u64) as usize);
     match r.n(24) {
         0..=3 => {
             m.view = View {
                 mode: r.of(&[Mode::Still, Mode::Quick, Mode::Large]),
                 hidden: r.yes(25),
+                hovered: r.yes(25),
                 page: r.of(&Page::ALL),
             }
         }
         4 => {
             m.alarms.set_minutes(r.n(5) as u32);
-            m.alarms.start(now)
+            m.alarms.start(mono)
         }
-        5 => m.alarms.pause(now),
+        5 => m.alarms.pause(mono),
         6 => m.alarms.cancel(),
-        7 => m.alarms.snooze(now, out),
+        7 => m.alarms.snooze(mono, out),
         8 => m.alarms.stop(out),
         9 => {
-            let t = now.saturating_add(jiff::SignedDuration::from_secs(r.i(0, 600)));
+            let t = now
+                .wall
+                .saturating_add(jiff::SignedDuration::from_secs(r.i(0, 600)));
             let l = word(r);
             m.alarms.put(
                 None,
@@ -323,7 +327,7 @@ fn act(r: &mut Rng, m: &mut Model, now: &ZonedDateTime, out: &mut Vec<Command>) 
                 } else {
                     vec![r.n(7) as u8]
                 },
-                now,
+                &now.wall,
                 out,
             )
         }
@@ -339,11 +343,12 @@ fn act(r: &mut Rng, m: &mut Model, now: &ZonedDateTime, out: &mut Vec<Command>) 
         }
         11 | 12 => {
             let due = now
+                .wall
                 .saturating_add(jiff::SignedDuration::from_secs(r.i(-4000, 900)))
                 .datetime();
             let l = word(r);
             let d = r.yes(80).then_some(due);
-            m.tasks.add(&l, d, r.yes(20), now, out)
+            m.tasks.add(&l, d, r.yes(20), &now.wall, out)
         }
         13 => {
             if let Some(i) = pick(r, m.tasks.list.len()) {
@@ -360,17 +365,16 @@ fn act(r: &mut Rng, m: &mut Model, now: &ZonedDateTime, out: &mut Vec<Command>) 
                 m.tasks.toggle(&id, out)
             }
         }
-        15 => m.music.toggle(ms, out),
+        15 => m.music.toggle(now, out),
         16 => {
             m.music.scrub(r.i(-5, 300_000));
             if r.yes(80) {
-                m.music.seek(r.i(-5, 300_000), ms, out)
+                m.music.seek(r.i(-5, 300_000), now, out)
             }
         }
         17 => m.music.drop_scrub(),
         18 => {
-            let on = r.yes(30);
-            m.notices.hover_popup(on, ms)
+            m.view.hovered = r.yes(30);
         }
         19 => m.notices.open_popup(out),
         20 => {
@@ -380,7 +384,7 @@ fn act(r: &mut Rng, m: &mut Model, now: &ZonedDateTime, out: &mut Vec<Command>) 
                 alarms,
                 ..
             } = m;
-            agents.undo(tasks, alarms, ms, out)
+            agents.undo(tasks, alarms, mono, out)
         }
         21 => {
             if let Some(i) = pick(r, m.clipboard.history.len()) {
@@ -402,7 +406,7 @@ fn act(r: &mut Rng, m: &mut Model, now: &ZonedDateTime, out: &mut Vec<Command>) 
         ),
         _ => m.dismiss(),
     }
-    m.settle(ms, out);
+    m.settle(now, out);
 }
 
 fn reload(out: &[Command]) {
@@ -443,8 +447,8 @@ fn reload(out: &[Command]) {
 }
 
 /// 顺带碰一遍全部只读接口
-fn seen(m: &Model, now: &ZonedDateTime) -> String {
-    let ms = now.timestamp().as_millisecond();
+fn seen(m: &Model, at: &Now) -> String {
+    let (now, ms, mono) = (&at.wall, at.ms(), at.mono);
     let owner = m.owner(ms);
     for p in Page::ALL {
         m.running(p, ms);
@@ -473,7 +477,7 @@ fn seen(m: &Model, now: &ZonedDateTime) -> String {
         m.agents.asking(s, Lang::En);
         agents::counter(s);
         agents::amount(s);
-        m.agents.spent(s, ms);
+        m.agents.spent(s, at.awake);
     }
     for n in &m.notices.items {
         notices::ago(n.item.arrival, now);
@@ -486,13 +490,16 @@ fn seen(m: &Model, now: &ZonedDateTime) -> String {
         None => String::new(),
     };
     format!("{owner:?} {:?} ring={:?} cd={} due={:?} popup={:?} agent={capsule} play={} loaded={} line={:?} due={}",
-        m.alert(), m.alarms.ringing, m.alarms.digits(now), m.tasks.reminder().map(|t| &t.id), m.notices.popup.as_ref().map(|n| &n.key), m.music.playing, m.music.loaded, m.music.line(ms), m.weather.next() - ms)
+        m.alert(), m.alarms.ringing, m.alarms.digits(mono), m.tasks.reminder().map(|t| &t.id), m.notices.popup.as_ref().map(|n| &n.key), m.music.playing, m.music.loaded, m.music.line(ms), m.weather.next() - mono)
 }
 
-fn zone(ms: i64, tz: &TimeZone) -> ZonedDateTime {
-    Timestamp::from_millisecond(ms)
-        .unwrap()
-        .to_zoned_datetime(tz.clone())
+fn zone(ms: i64, tz: &TimeZone) -> Now {
+    let at = Timestamp::from_millisecond(ms).unwrap();
+    Now {
+        wall: at.to_zoned_datetime(tz.clone()),
+        mono: Mono(ms),
+        awake: Duration::from_millis(ms as u64),
+    }
 }
 
 fn run(seed: u64, steps: usize) {
@@ -532,7 +539,7 @@ fn run(seed: u64, steps: usize) {
         saved.insert(k, raw(&mut r));
     }
     if r.yes(50) {
-        saved.insert("tasks", json!((0..r.n(9)).map(|i| json!({ "id": format!("t{i}"), "text": word(&mut r), "due_time": stamp(&mut r, &zone(now, &tz)), "end_time": if r.yes(50) { json!(stamp(&mut r, &zone(now, &tz))) } else { Value::Null }, "all_day": r.yes(20), "notified": r.yes(20) })).collect::<Vec<_>>()));
+        saved.insert("tasks", json!((0..r.n(9)).map(|i| json!({ "id": format!("t{i}"), "text": word(&mut r), "due_time": stamp(&mut r, &zone(now, &tz).wall), "end_time": if r.yes(50) { json!(stamp(&mut r, &zone(now, &tz).wall)) } else { Value::Null }, "all_day": r.yes(20), "notified": r.yes(20) })).collect::<Vec<_>>()));
         saved.insert("alarmData", json!({ "alarms": (0..5).map(|i| json!({ "id": format!("a{i}"), "time": word(&mut r), "enabled": true, "days": junk(&mut r) })).collect::<Vec<_>>(), "sound": junk(&mut r) }));
     }
     let load = || {
@@ -541,7 +548,7 @@ fn run(seed: u64, steps: usize) {
             AppSettings::default(),
             |k| saved.get(k).cloned(),
             Lang::Zh,
-            now,
+            Mono(now),
             &mut out,
         )
     };
@@ -558,7 +565,7 @@ fn run(seed: u64, steps: usize) {
         };
         let end = now + gap;
         // b 密集走 a 只按 next 醒
-        let mut wake = a.next(&zone(now, &tz));
+        let mut wake = now + a.wait(&zone(now, &tz));
         let mut rapid = 0;
         while wake <= end {
             assert!(wake > now, "seed {seed} step {step} next 不往前");
@@ -575,7 +582,7 @@ fn run(seed: u64, steps: usize) {
             reload(&out);
             b.tick(&z, &mut vec![]);
             ticks += 1;
-            wake = a.next(&z);
+            wake = now + a.wait(&z);
             let before = zone((wake - 1).min(end), &tz);
             let mid = zone(now + (wake - 1 - now).min(end - now) / 2, &tz);
             b.tick(&mid, &mut vec![]);
@@ -593,7 +600,7 @@ fn run(seed: u64, steps: usize) {
         let s = r.next();
         let mut outb = vec![];
         if r.yes(55) {
-            let e = event(&mut Rng(s), &a, &z);
+            let e = event(&mut Rng(s), &a, &z.wall);
             a.receive(e.clone(), &z, &mut out);
             b.receive(e, &z, &mut outb);
         } else {
@@ -602,7 +609,7 @@ fn run(seed: u64, steps: usize) {
         }
         reload(&out);
         assert_eq!(seen(&a, &z), seen(&b, &z), "seed {seed} step {step}");
-        assert!(a.next(&z) > now);
+        assert!(a.wait(&z) > 0);
         assert!(a.notices.items.len() <= 100 && a.clipboard.history.len() <= 100);
     }
     let secs = (now - began) as f64 / 1000.0;

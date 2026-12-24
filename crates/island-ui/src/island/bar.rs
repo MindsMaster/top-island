@@ -3,7 +3,7 @@ use super::*;
 
 impl Island {
     pub(super) fn render_clock(&self, cx: &App) -> Div {
-        let time = time_text(&self.store.read(cx).now(cx));
+        let time = time_text(&self.store.read(cx).now(cx).wall);
         cap().justify_center().min_w(px(REST)).child(shared(
             "time",
             Pose::text(14.0),
@@ -26,7 +26,7 @@ impl Island {
         let c = look.palette();
         let lang = look.lang;
         let store = self.store.read(cx);
-        let (now, model) = (store.now(cx), &store.model);
+        let (now, model) = (store.now(cx).wall, &store.model);
         let ready = model.update_ready();
         if let Some(width) = self.asking {
             return cap()
@@ -129,27 +129,23 @@ impl Island {
         };
         let live = self.alerted && pages::settled(came, window, cx);
         let act = |id: &'static str, label: &'static str| Button::new(id, label).px(px(12.0));
-        let run = |then: fn(
-            &mut island_state::Model,
-            &Alert,
-            &jiff::ZonedDateTime,
-            &mut Vec<Command>,
-        )| {
-            let alert = alert.clone();
-            cx.listener(move |this: &mut Self, _: &ClickEvent, _, cx| {
-                this.store.update(cx, |store, cx| {
-                    store.act(cx, |model, now, out| {
-                        then(model, &alert, now, out);
-                        model.dismiss();
+        let run =
+            |then: fn(&mut island_state::Model, &Alert, &island_state::Now, &mut Vec<Command>)| {
+                let alert = alert.clone();
+                cx.listener(move |this: &mut Self, _: &ClickEvent, _, cx| {
+                    this.store.update(cx, |store, cx| {
+                        store.act(cx, |model, now, out| {
+                            then(model, &alert, now, out);
+                            model.dismiss();
+                        });
                     });
-                });
-            })
-        };
+                })
+            };
         let (name, text, second, first) = match alert {
             Alert::Ringing => {
                 let text = self.ringing.clone();
                 let snooze = act("snooze", s::alarm_snooze(lang)).when(live, |el| {
-                    el.on_click(run(|model, _, now, out| model.alarms.snooze(now, out)))
+                    el.on_click(run(|model, _, now, out| model.alarms.snooze(now.mono, out)))
                 });
                 let stop = act("stop", s::alarm_stop(lang)).when(live, |el| {
                     el.on_click(run(|model, _, _, out| model.alarms.stop(out)))

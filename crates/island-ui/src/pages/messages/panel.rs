@@ -263,7 +263,7 @@ impl Render for Panel {
         let turned = self.turned.map_or(1.0, |fade| fade.progress(moment));
 
         let store = self.store.clone();
-        let now = store.read(cx).now(cx);
+        let now = store.read(cx).now(cx).wall;
         let first = self.items.first().map(|item| item.key.clone());
         let clear = self.store.clone();
         div()

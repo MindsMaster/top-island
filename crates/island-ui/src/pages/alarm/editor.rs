@@ -53,7 +53,9 @@ impl Editor {
         then: impl FnOnce(&mut Alarms, &ZonedDateTime, &mut Vec<Command>),
     ) {
         self.store.update(cx, |store, cx| {
-            store.act(cx, |model, now, out| then(&mut model.alarms, now, out));
+            store.act(cx, |model, now, out| {
+                then(&mut model.alarms, &now.wall, out)
+            });
         });
         cx.emit(DismissEvent);
     }

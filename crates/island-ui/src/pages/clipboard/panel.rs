@@ -161,8 +161,7 @@ impl Panel {
         self.held = true;
         self.store.update(cx, |store, cx| {
             store.act(cx, |model, now, out| {
-                let now = now.timestamp().as_millisecond();
-                model.clipboard.copy(&id, now, out);
+                model.clipboard.copy(&id, now.ms(), out);
             });
         });
         let wait = cx.spawn(async move |this, cx| {
@@ -216,7 +215,7 @@ impl Panel {
 
     fn list(&self, look: Look, cx: &mut Context<Self>) -> List<Clip> {
         let c = look.palette();
-        let now = self.store.read(cx).now(cx);
+        let now = self.store.read(cx).now(cx).wall;
         let copied = self.copied.as_ref().map(|(id, _)| id.clone());
         let me = cx.entity();
         List::new(

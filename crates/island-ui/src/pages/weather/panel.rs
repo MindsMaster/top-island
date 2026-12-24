@@ -114,7 +114,7 @@ impl Panel {
         let Some(temp) = weather.temp else {
             return column;
         };
-        let night = weather.is_night(store.now(cx).hour());
+        let night = weather.is_night(store.now(cx).wall.hour());
         let tint = store.page_skin(Page::Weather, cx).tint;
         column
             .child(

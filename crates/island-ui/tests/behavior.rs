@@ -3,7 +3,6 @@ use island_state::message::{Clip, Update};
 use island_state::{Command, Event, Mode, Page};
 use island_ui::headless::Stage;
 use island_ui::{Lang, Look, WINDOW};
-use jiff::SignedDuration;
 
 const DARK: Look = Look {
     lang: Lang::Zh,
@@ -530,9 +529,9 @@ fn tab_stops_at_the_current_page_and_settings_only() {
 fn waking_up_catches_up_at_once() {
     let mut s = stage();
     let ringing = s.data(|store, cx| {
-        let start = store.now(cx).saturating_sub(SignedDuration::from_secs(61));
+        let start = store.now(cx).mono + -61_000;
         store.model.alarms.set_minutes(1);
-        store.model.alarms.start(&start);
+        store.model.alarms.start(start);
         store.wake(cx);
         store.model.alarms.ringing.is_some()
     });

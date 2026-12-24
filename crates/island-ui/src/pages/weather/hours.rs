@@ -22,7 +22,7 @@ struct Column {
 
 fn columns(weather: &Weather, temp: i32, store: &Store, cx: &App) -> Vec<Column> {
     let lang = store.lang();
-    let night = weather.is_night(store.now(cx).hour());
+    let night = weather.is_night(store.now(cx).wall.hour());
     let now = Column {
         label: s::weather_now(lang).into(),
         temp,

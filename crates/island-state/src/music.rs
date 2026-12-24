@@ -4,6 +4,7 @@ use island_core::{LyricLine, LyricsData, MusicAction, MusicState};
 
 use crate::message::Command;
 use crate::tone::Tone;
+use crate::{Mono, Now};
 
 const PLAY_HOLD_MS: i64 = 2000;
 const SEEK_HOLD_MS: i64 = 3000;
@@ -74,23 +75,23 @@ pub struct Music {
     anchor: Anchor,
     scrub: Option<i64>,
     last: Option<MusicState>,
-    played_at: i64,
-    sought_at: i64,
-    clear_at: Option<i64>,
-    recheck_at: Option<i64>,
-    cover_at: Option<i64>,
+    played_at: Option<Mono>,
+    sought_at: Option<Mono>,
+    clear_at: Option<Mono>,
+    recheck_at: Option<Mono>,
+    cover_at: Option<Mono>,
     paused_for_ring: bool,
 }
 
 impl Music {
-    pub fn take(&mut self, state: MusicState, now: i64, out: &mut Vec<Command>) {
+    pub fn take(&mut self, state: MusicState, now: &Now, out: &mut Vec<Command>) {
         self.apply(&state, now, out);
         self.last = Some(state);
     }
 
-    fn apply(&mut self, state: &MusicState, now: i64, out: &mut Vec<Command>) {
+    fn apply(&mut self, state: &MusicState, now: &Now, out: &mut Vec<Command>) {
         if state.track.as_ref().is_none_or(String::is_empty) {
-            self.clear_at.get_or_insert(now + CLEAR_DELAY_MS);
+            self.clear_at.get_or_insert(now.mono + CLEAR_DELAY_MS);
             return;
         }
         self.clear_at = None;
@@ -110,7 +111,7 @@ impl Music {
         self.seek_supported = state.seek_supported;
 
         // 点击后暂以本地为准 防推送回跳
-        if changed || !(0..PLAY_HOLD_MS).contains(&(now - self.played_at)) {
+        if changed || !held(self.played_at, PLAY_HOLD_MS, now) {
             self.playing = state.is_playing;
         }
 
@@ -134,18 +135,18 @@ impl Music {
 
         if changed {
             self.scrub = None;
-            self.sought_at = 0;
+            self.sought_at = None;
             self.lyrics.clear();
             self.lyrics_id.clear();
         }
 
         // 防服务端旧位置拽回锚点
         let rate = if self.playing { speed(state.rate) } else { 0.0 };
-        if self.scrub.is_none() && !(0..SEEK_HOLD_MS).contains(&(now - self.sought_at)) {
+        if self.scrub.is_none() && !held(self.sought_at, SEEK_HOLD_MS, now) {
             self.anchor = Anchor {
                 position: state.position_ms,
                 epoch: match state.anchor_epoch_ms {
-                    0 => now,
+                    0 => now.ms(),
                     epoch => epoch,
                 },
                 rate,
@@ -185,7 +186,7 @@ impl Music {
         !self.cover_key.is_empty() && key == self.cover_key
     }
 
-    pub fn set_cover(&mut self, key: &str, bytes: Option<Arc<[u8]>>, now: i64) {
+    pub fn set_cover(&mut self, key: &str, bytes: Option<Arc<[u8]>>, now: Mono) {
         if self.is_cover(key) {
             self.cover_at = bytes.is_none().then_some(now + COVER_RETRY_MS);
             self.cover = bytes;
@@ -220,20 +221,15 @@ impl Music {
         self.loaded && self.playing
     }
 
-    /// 只含歌词切行 进度条另行刷新
-    pub fn next(&self, now: i64) -> Option<i64> {
-        [
-            self.clear_at,
-            self.recheck_at,
-            self.cover_at,
-            self.next_line(now),
-        ]
-        .into_iter()
-        .flatten()
-        .min()
+    pub fn due(&self) -> Option<Mono> {
+        [self.clear_at, self.recheck_at, self.cover_at]
+            .into_iter()
+            .flatten()
+            .min()
     }
 
-    fn next_line(&self, now: i64) -> Option<i64> {
+    /// 只含歌词切行 进度条另行刷新
+    pub fn next(&self, now: i64) -> Option<i64> {
         let Anchor {
             position,
             epoch,
@@ -250,21 +246,14 @@ impl Music {
         Some((epoch + wait.ceil() as i64).max(now + 1))
     }
 
-    pub fn tick(&mut self, now: i64, out: &mut Vec<Command>) {
-        for (at, wait) in [
-            (&mut self.clear_at, CLEAR_DELAY_MS),
-            (&mut self.recheck_at, SEEK_HOLD_MS),
-            (&mut self.cover_at, COVER_RETRY_MS),
-        ] {
-            *at = at.map(|at| at.min(now + wait));
-        }
-        if self.clear_at.is_some_and(|at| now >= at) {
+    pub fn tick(&mut self, now: &Now, out: &mut Vec<Command>) {
+        if self.clear_at.is_some_and(|at| now.mono >= at) {
             self.clear();
         }
-        if self.cover_at.take_if(|at| now >= *at).is_some() {
+        if self.cover_at.take_if(|at| now.mono >= *at).is_some() {
             out.push(Command::Artwork(self.cover_key.clone()));
         }
-        if self.recheck_at.is_some_and(|at| now >= at) {
+        if self.recheck_at.is_some_and(|at| now.mono >= at) {
             self.recheck_at = None;
             // 推送去重 操作失败时不会再推
             if let Some(last) = self.last.clone() {
@@ -273,16 +262,17 @@ impl Music {
         }
     }
 
-    fn play(&mut self, on: bool, now: i64, out: &mut Vec<Command>) {
+    fn play(&mut self, on: bool, now: &Now, out: &mut Vec<Command>) {
         out.push(Command::Music(if on {
             MusicAction::Play
         } else {
             MusicAction::Pause
         }));
         self.playing = on;
-        self.played_at = now;
-        self.recheck_at = self.recheck_at.max(Some(now + PLAY_HOLD_MS));
+        self.played_at = Some(now.mono);
+        self.recheck_at = self.recheck_at.max(Some(now.mono + PLAY_HOLD_MS));
         // 重设锚点防进度跳变
+        let now = now.ms();
         self.rest_at(extrapolate(self.anchor, now, self.duration), now);
     }
 
@@ -298,12 +288,12 @@ impl Music {
         };
     }
 
-    pub fn toggle(&mut self, now: i64, out: &mut Vec<Command>) {
+    pub fn toggle(&mut self, now: &Now, out: &mut Vec<Command>) {
         self.play(!self.playing, now, out);
     }
 
     /// 只恢复自己暂停的那次
-    pub fn ring(&mut self, on: bool, now: i64, out: &mut Vec<Command>) {
+    pub fn ring(&mut self, on: bool, now: &Now, out: &mut Vec<Command>) {
         if on {
             if self.playing {
                 self.play(false, now, out);
@@ -326,7 +316,7 @@ impl Music {
         self.scrub = None;
     }
 
-    pub fn seek(&mut self, position: i64, now: i64, out: &mut Vec<Command>) {
+    pub fn seek(&mut self, position: i64, now: &Now, out: &mut Vec<Command>) {
         let end = if self.has_timeline() {
             self.duration
         } else {
@@ -334,11 +324,15 @@ impl Music {
         };
         let position = position.clamp(0, end);
         self.scrub = None;
-        self.sought_at = now;
-        self.recheck_at = self.recheck_at.max(Some(now + SEEK_HOLD_MS));
-        self.rest_at(position, now);
+        self.sought_at = Some(now.mono);
+        self.recheck_at = self.recheck_at.max(Some(now.mono + SEEK_HOLD_MS));
+        self.rest_at(position, now.ms());
         out.push(Command::Seek(position));
     }
+}
+
+fn held(since: Option<Mono>, ms: i64, now: &Now) -> bool {
+    since.is_some_and(|at| now.mono - at < ms)
 }
 
 fn speed(rate: f64) -> f64 {
@@ -352,6 +346,7 @@ fn speed(rate: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::time::at;
 
     fn anchor(position: i64, epoch: i64, rate: f64) -> Anchor {
         Anchor {
@@ -453,6 +448,10 @@ mod tests {
         }
     }
 
+    fn next(m: &Music, now: i64) -> Option<i64> {
+        m.due().map(|at| at.0).into_iter().chain(m.next(now)).min()
+    }
+
     fn lyrics() -> Option<LyricsData> {
         Some(LyricsData { lines: lines() })
     }
@@ -460,7 +459,7 @@ mod tests {
     fn started() -> Music {
         let mut m = Music::default();
         let mut out = Vec::new();
-        m.take(state("甲", 9_000, NOW, true), NOW, &mut out);
+        m.take(state("甲", 9_000, NOW, true), &at(NOW), &mut out);
         assert_eq!(
             out,
             [
@@ -485,7 +484,7 @@ mod tests {
     #[test]
     fn every_text_fits_one_line() {
         let mut m = Music::default();
-        m.take(state("甲\n乙", 0, NOW, true), NOW, &mut Vec::new());
+        m.take(state("甲\n乙", 0, NOW, true), &at(NOW), &mut Vec::new());
         assert_eq!(m.track, "甲 乙");
         let mut data = lyrics().unwrap();
         data.lines[0].text = " 一\n二 ".into();
@@ -496,54 +495,58 @@ mod tests {
     #[test]
     fn wakes_when_the_lyric_changes() {
         let mut m = started();
-        assert_eq!(m.next(NOW), Some(NOW + 2_793));
+        assert_eq!(next(&m, NOW), Some(NOW + 2_793));
         assert_eq!(m.lyric(NOW + 2_792), "b");
         assert_eq!(m.lyric(NOW + 2_793), "c");
-        assert_eq!(m.next(NOW + 2_793), Some(NOW + 4_597));
-        assert_eq!(m.next(NOW + 4_597), None);
+        assert_eq!(next(&m, NOW + 2_793), Some(NOW + 4_597));
+        assert_eq!(next(&m, NOW + 4_597), None);
         let mut fast = state("甲", 9_000, NOW, true);
         fast.rate = 1.3;
-        m.take(fast, NOW, &mut Vec::new());
-        let at = m.next(NOW).unwrap();
-        assert_eq!((m.lyric(at - 1), m.lyric(at)), ("b", "c"));
-        m.take(state("甲", 9_000, NOW, false), NOW, &mut Vec::new());
-        assert_eq!(m.next(NOW), None);
+        m.take(fast, &at(NOW), &mut Vec::new());
+        let turn = next(&m, NOW).unwrap();
+        assert_eq!((m.lyric(turn - 1), m.lyric(turn)), ("b", "c"));
+        m.take(state("甲", 9_000, NOW, false), &at(NOW), &mut Vec::new());
+        assert_eq!(next(&m, NOW), None);
     }
 
     #[test]
     fn same_track_asks_for_nothing_again() {
         let mut m = started();
         let mut out = Vec::new();
-        m.take(state("甲", 20_000, NOW + 100, true), NOW + 100, &mut out);
+        m.take(
+            state("甲", 20_000, NOW + 100, true),
+            &at(NOW + 100),
+            &mut out,
+        );
         let mut bare = state("甲", 20_000, NOW + 100, true);
         bare.artwork_hash = None;
         bare.lyrics_id = None;
-        m.take(bare, NOW + 100, &mut out);
+        m.take(bare, &at(NOW + 100), &mut out);
         assert!(out.is_empty());
         assert_eq!(m.lyrics.len(), 4);
-        m.set_cover("cover-甲", Some(Arc::from([1u8])), NOW);
+        m.set_cover("cover-甲", Some(Arc::from([1u8])), Mono(NOW));
     }
 
     #[test]
     fn next_track_drops_lyrics_and_late_answers() {
         let mut m = started();
-        m.set_cover("cover-甲", Some(Arc::from([1u8])), NOW);
+        m.set_cover("cover-甲", Some(Arc::from([1u8])), Mono(NOW));
         m.tone = Some(crate::tone::DONE);
         let mut out = Vec::new();
-        m.take(state("乙", 0, NOW, true), NOW, &mut out);
+        m.take(state("乙", 0, NOW, true), &at(NOW), &mut out);
         assert_eq!(out.len(), 2);
         assert!(m.lyrics.is_empty());
         m.set_lyrics("lyric-甲", lyrics());
         assert!(m.lyrics.is_empty());
-        m.set_cover("cover-甲", None, NOW);
+        m.set_cover("cover-甲", None, Mono(NOW));
         assert!(m.cover.is_some() && m.tone.is_some());
-        m.set_cover("cover-乙", None, NOW);
+        m.set_cover("cover-乙", None, Mono(NOW));
         assert!(m.cover.is_none() && m.tone.is_none());
         let mut plain = state("丙", 0, NOW, true);
         plain.artwork_hash = None;
         plain.artwork_url = Some("https://p1.music.126.net/x.jpg".into());
         out.clear();
-        m.take(plain, NOW, &mut out);
+        m.take(plain, &at(NOW), &mut out);
         assert_eq!(
             out[0],
             Command::Artwork("https://p1.music.126.net/x.jpg".into())
@@ -553,48 +556,52 @@ mod tests {
     #[test]
     fn missing_cover_on_a_new_track_clears_the_old() {
         let mut m = started();
-        m.set_cover("cover-甲", Some(Arc::from([1u8])), NOW);
+        m.set_cover("cover-甲", Some(Arc::from([1u8])), Mono(NOW));
         let mut bare = state("乙", 0, NOW, true);
         bare.artwork_hash = None;
-        m.take(bare, NOW, &mut Vec::new());
+        m.take(bare, &at(NOW), &mut Vec::new());
         assert!(m.cover.is_none());
-        m.set_cover("", Some(Arc::from([1u8])), NOW);
+        m.set_cover("", Some(Arc::from([1u8])), Mono(NOW));
     }
 
     #[test]
     fn brief_empty_state_is_ignored() {
         let mut m = started();
         let mut out = Vec::new();
-        m.take(MusicState::default(), NOW, &mut out);
-        m.take(MusicState::default(), NOW + 3_000, &mut out);
-        m.tick(NOW + 3_999, &mut out);
+        m.take(MusicState::default(), &at(NOW), &mut out);
+        m.take(MusicState::default(), &at(NOW + 3_000), &mut out);
+        m.tick(&at(NOW + 3_999), &mut out);
         assert!(m.loaded);
-        m.take(state("甲", 0, NOW, true), NOW + 3_999, &mut out);
-        m.tick(NOW + 9_000, &mut out);
+        m.take(state("甲", 0, NOW, true), &at(NOW + 3_999), &mut out);
+        m.tick(&at(NOW + 9_000), &mut out);
         assert!(m.loaded);
-        m.take(MusicState::default(), NOW + 9_000, &mut out);
-        assert_eq!(m.next(NOW + 50_000), Some(NOW + 13_000));
-        m.tick(NOW + 13_000, &mut out);
+        m.take(MusicState::default(), &at(NOW + 9_000), &mut out);
+        assert_eq!(next(&m, NOW + 50_000), Some(NOW + 13_000));
+        m.tick(&at(NOW + 13_000), &mut out);
         assert!(!m.loaded && !m.playing && m.track.is_empty());
         assert_eq!(m.position(NOW + 20_000), 0);
-        assert_eq!(m.next(NOW + 13_000), None);
+        assert_eq!(next(&m, NOW + 13_000), None);
     }
 
     #[test]
     fn local_pause_holds_against_stale_pushes() {
         let mut m = started();
         let mut out = Vec::new();
-        m.toggle(NOW + 1_000, &mut out);
+        m.toggle(&at(NOW + 1_000), &mut out);
         assert_eq!(out, [Command::Music(MusicAction::Pause)]);
         assert!(!m.playing && !m.showing());
         m.take(
             state("甲", 10_100, NOW + 1_100, true),
-            NOW + 1_100,
+            &at(NOW + 1_100),
             &mut out,
         );
         assert!(!m.playing);
         assert_eq!(m.position(NOW + 1_900), 10_100);
-        m.take(state("乙", 0, NOW + 1_200, true), NOW + 1_200, &mut out);
+        m.take(
+            state("乙", 0, NOW + 1_200, true),
+            &at(NOW + 1_200),
+            &mut out,
+        );
         assert!(m.playing);
     }
 
@@ -602,11 +609,11 @@ mod tests {
     fn failed_pause_is_undone_after_the_hold() {
         let mut m = started();
         let mut out = Vec::new();
-        m.toggle(NOW + 1_000, &mut out);
-        assert_eq!(m.next(NOW + 1_000), Some(NOW + 3_000));
-        m.tick(NOW + 2_999, &mut out);
+        m.toggle(&at(NOW + 1_000), &mut out);
+        assert_eq!(next(&m, NOW + 1_000), Some(NOW + 3_000));
+        m.tick(&at(NOW + 2_999), &mut out);
         assert!(!m.playing);
-        m.tick(NOW + 3_000, &mut out);
+        m.tick(&at(NOW + 3_000), &mut out);
         assert!(m.playing);
         assert_eq!(m.position(NOW + 3_000), 12_000);
     }
@@ -615,9 +622,9 @@ mod tests {
     fn pausing_and_resuming_keeps_the_place() {
         let mut m = started();
         let mut out = Vec::new();
-        m.toggle(NOW + 1_000, &mut out);
+        m.toggle(&at(NOW + 1_000), &mut out);
         assert_eq!(m.position(NOW + 9_000), 10_000);
-        m.toggle(NOW + 9_000, &mut out);
+        m.toggle(&at(NOW + 9_000), &mut out);
         assert_eq!(out.last(), Some(&Command::Music(MusicAction::Play)));
         assert_eq!(m.position(NOW + 9_500), 10_500);
     }
@@ -628,19 +635,27 @@ mod tests {
         let mut out = Vec::new();
         m.scrub(30_000);
         assert_eq!(m.position(NOW + 500), 30_000);
-        m.take(state("甲", 9_500, NOW + 500, true), NOW + 500, &mut out);
-        assert_eq!(m.position(NOW + 500), 30_000);
-        m.seek(40_000, NOW + 1_000, &mut out);
-        assert_eq!(out, [Command::Seek(40_000)]);
-        m.take(state("甲", 9_900, NOW + 1_100, true), NOW + 1_100, &mut out);
-        assert_eq!(m.position(NOW + 1_500), 40_500);
-        assert_eq!(m.next(NOW + 1_500), Some(NOW + 4_000));
         m.take(
-            state("甲", 40_100, NOW + 1_600, true),
-            NOW + 1_600,
+            state("甲", 9_500, NOW + 500, true),
+            &at(NOW + 500),
             &mut out,
         );
-        m.tick(NOW + 4_000, &mut out);
+        assert_eq!(m.position(NOW + 500), 30_000);
+        m.seek(40_000, &at(NOW + 1_000), &mut out);
+        assert_eq!(out, [Command::Seek(40_000)]);
+        m.take(
+            state("甲", 9_900, NOW + 1_100, true),
+            &at(NOW + 1_100),
+            &mut out,
+        );
+        assert_eq!(m.position(NOW + 1_500), 40_500);
+        assert_eq!(next(&m, NOW + 1_500), Some(NOW + 4_000));
+        m.take(
+            state("甲", 40_100, NOW + 1_600, true),
+            &at(NOW + 1_600),
+            &mut out,
+        );
+        m.tick(&at(NOW + 4_000), &mut out);
         assert_eq!(m.position(NOW + 4_000), 42_500);
     }
 
@@ -648,9 +663,13 @@ mod tests {
     fn next_track_after_a_seek_starts_at_its_own_place() {
         let mut m = started();
         let mut out = Vec::new();
-        m.seek(40_000, NOW + 1_000, &mut out);
+        m.seek(40_000, &at(NOW + 1_000), &mut out);
         m.scrub(50_000);
-        m.take(state("乙", 0, NOW + 2_000, true), NOW + 2_000, &mut out);
+        m.take(
+            state("乙", 0, NOW + 2_000, true),
+            &at(NOW + 2_000),
+            &mut out,
+        );
         assert!(!m.scrubbing());
         assert_eq!(m.position(NOW + 2_500), 500);
     }
@@ -660,19 +679,19 @@ mod tests {
         let mut m = started();
         m.scrub(30_000);
         assert!(m.scrubbing());
-        assert_eq!(m.next(NOW), None);
+        assert_eq!(next(&m, NOW), None);
         m.drop_scrub();
         assert!(!m.scrubbing());
         assert_eq!(m.position(NOW + 500), 9_500);
-        assert_eq!(m.next(NOW), Some(NOW + 2_793));
+        assert_eq!(next(&m, NOW), Some(NOW + 2_793));
     }
 
     #[test]
     fn seeking_stays_inside_the_track() {
         let mut m = started();
         let mut out = Vec::new();
-        m.seek(-5, NOW, &mut out);
-        m.seek(99_000, NOW, &mut out);
+        m.seek(-5, &at(NOW), &mut out);
+        m.seek(99_000, &at(NOW), &mut out);
         assert_eq!(out, [Command::Seek(0), Command::Seek(60_000)]);
     }
 
@@ -680,9 +699,9 @@ mod tests {
     fn alarm_pauses_and_gives_back() {
         let mut m = started();
         let mut out = Vec::new();
-        m.ring(true, NOW, &mut out);
+        m.ring(true, &at(NOW), &mut out);
         assert!(!m.playing);
-        m.ring(false, NOW + 5_000, &mut out);
+        m.ring(false, &at(NOW + 5_000), &mut out);
         assert!(m.playing);
         assert_eq!(
             out,
@@ -691,7 +710,7 @@ mod tests {
                 Command::Music(MusicAction::Play)
             ]
         );
-        m.ring(false, NOW + 6_000, &mut out);
+        m.ring(false, &at(NOW + 6_000), &mut out);
         assert_eq!(out.len(), 2);
     }
 
@@ -699,32 +718,33 @@ mod tests {
     fn alarm_leaves_other_pauses_alone() {
         let mut m = started();
         let mut out = Vec::new();
-        m.toggle(NOW, &mut out);
-        m.ring(true, NOW, &mut out);
-        m.ring(false, NOW, &mut out);
+        m.toggle(&at(NOW), &mut out);
+        m.ring(true, &at(NOW), &mut out);
+        m.ring(false, &at(NOW), &mut out);
         assert!(!m.playing);
-        m.toggle(NOW, &mut out);
-        m.ring(true, NOW, &mut out);
-        m.toggle(NOW, &mut out);
+        m.toggle(&at(NOW), &mut out);
+        m.ring(true, &at(NOW), &mut out);
+        m.toggle(&at(NOW), &mut out);
         out.clear();
-        m.ring(false, NOW, &mut out);
+        m.ring(false, &at(NOW), &mut out);
         assert!(m.playing && out.is_empty());
     }
 
     #[test]
-    fn a_clock_set_back_ends_every_hold() {
+    fn changing_the_clock_keeps_every_hold() {
         let mut m = started();
         let mut out = Vec::new();
-        m.toggle(NOW, &mut out);
-        m.toggle(NOW, &mut out);
-        m.seek(5_000, NOW, &mut out);
-        let back = NOW - 3_600_000;
-        m.take(state("甲", 20_000, back, false), back, &mut out);
+        m.toggle(&at(NOW), &mut out);
+        let moved = |by: i64| Now {
+            mono: Mono(NOW + by),
+            ..at(NOW + 3_600_000)
+        };
+        m.take(state("甲", 0, NOW, true), &moved(1_999), &mut out);
         assert!(!m.playing);
-        assert_eq!(m.position(back), 20_000);
-        m.take(MusicState::default(), NOW, &mut out);
-        m.tick(back, &mut out);
-        m.tick(back + CLEAR_DELAY_MS, &mut out);
+        m.take(MusicState::default(), &moved(2_000), &mut out);
+        m.tick(&moved(5_999), &mut out);
+        assert!(m.loaded);
+        m.tick(&moved(6_000), &mut out);
         assert!(!m.loaded);
     }
 
@@ -732,19 +752,19 @@ mod tests {
     fn a_missing_cover_is_asked_for_again() {
         let mut m = started();
         let mut out = Vec::new();
-        m.take(state("甲", 9_000, NOW, false), NOW, &mut out);
-        m.set_cover("cover-甲", None, NOW);
-        assert_eq!(m.next(NOW), Some(NOW + COVER_RETRY_MS));
-        m.tick(NOW + COVER_RETRY_MS - 1, &mut out);
+        m.take(state("甲", 9_000, NOW, false), &at(NOW), &mut out);
+        m.set_cover("cover-甲", None, Mono(NOW));
+        assert_eq!(next(&m, NOW), Some(NOW + COVER_RETRY_MS));
+        m.tick(&at(NOW + COVER_RETRY_MS - 1), &mut out);
         assert!(out.is_empty());
-        m.tick(NOW + COVER_RETRY_MS, &mut out);
+        m.tick(&at(NOW + COVER_RETRY_MS), &mut out);
         assert_eq!(out, [Command::Artwork("cover-甲".into())]);
-        assert_eq!(m.next(NOW + COVER_RETRY_MS), None);
-        m.set_cover("cover-甲", None, NOW);
-        m.set_cover("cover-甲", Some(Arc::from([1u8])), NOW);
-        assert_eq!(m.next(NOW), None);
-        m.set_cover("cover-甲", None, NOW);
-        m.take(state("乙", 0, NOW, false), NOW, &mut out);
-        assert_eq!(m.next(NOW), None);
+        assert_eq!(next(&m, NOW + COVER_RETRY_MS), None);
+        m.set_cover("cover-甲", None, Mono(NOW));
+        m.set_cover("cover-甲", Some(Arc::from([1u8])), Mono(NOW));
+        assert_eq!(next(&m, NOW), None);
+        m.set_cover("cover-甲", None, Mono(NOW));
+        m.take(state("乙", 0, NOW, false), &at(NOW), &mut out);
+        assert_eq!(next(&m, NOW), None);
     }
 }

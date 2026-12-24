@@ -82,7 +82,6 @@ pub fn fill(store: &mut Store, cx: &mut Context<Store>) {
     );
     store.act(cx, |model, now, out| {
         model.change(|all| all.notifications.enabled = true, out);
-        let now = now.timestamp().as_millisecond();
-        model.notices.take(batch.into(), false, now, out);
+        model.notices.take(batch.into(), false, now.mono, out);
     });
 }

@@ -19,6 +19,7 @@ pub mod fullscreen;
 pub mod input;
 pub mod overlay;
 pub mod smtc;
+pub mod uptime;
 pub mod wide;
 pub mod wpn;
 

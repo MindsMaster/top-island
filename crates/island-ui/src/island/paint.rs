@@ -97,7 +97,7 @@ impl Island {
         let store = self.store.read(cx);
         let alarms = &store.model.alarms;
         alarms.countdown?;
-        let left = 1.0 - alarms.progress(&store.now(cx));
+        let left = 1.0 - alarms.progress(store.now(cx).mono);
         let vivid = store.skin(TIMER).vivid;
         Some(rim(left, CAP_CORNER, vivid.opacity(layer.fade(now))))
     }

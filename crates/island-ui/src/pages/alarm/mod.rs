@@ -26,7 +26,7 @@ fn reading(store: &Store, cx: &App) -> (SharedString, Hsla) {
         _ if look.light => c.ink_1,
         _ => store.skin(TIMER).tint,
     };
-    (alarms.digits(&store.now(cx)).into(), ink)
+    (alarms.digits(store.now(cx).mono).into(), ink)
 }
 
 fn remain((text, ink): (SharedString, Hsla), size: f32) -> Shared {

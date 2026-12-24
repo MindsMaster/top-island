@@ -41,7 +41,7 @@ impl Panel {
             _ => {}
         })
         .detach();
-        let today = store.read(cx).now(cx).date();
+        let today = store.read(cx).now(cx).wall.date();
         Self {
             store,
             today,
@@ -92,7 +92,7 @@ impl Panel {
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        let today = self.store.read(cx).now(cx).date();
+        let today = self.store.read(cx).now(cx).wall.date();
         let was = std::mem::replace(&mut self.today, today);
         // 正在写的日程不改日期
         let idle = self.input.read(cx).text().is_empty();
@@ -141,7 +141,7 @@ impl Panel {
         let all_day = std::mem::take(&mut self.all_day);
         self.store.update(cx, |store, cx| {
             store.act(cx, |model, now, out| {
-                model.tasks.add(&text, Some(due), all_day, now, out);
+                model.tasks.add(&text, Some(due), all_day, &now.wall, out);
             });
         });
         self.input.update(cx, |input, cx| input.set_text("", cx));

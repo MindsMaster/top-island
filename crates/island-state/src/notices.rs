@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::message::Command;
+use crate::time::{Mono, Stay};
 
 pub const KEY: &str = "notificationHistory";
 
@@ -141,9 +142,7 @@ pub struct Notices {
     pub unseen: bool,
     images: HashMap<String, Image>,
     viewing: bool,
-    shown: bool,
-    hovered: bool,
-    dismiss_at: i64,
+    stay: Stay,
 }
 
 impl Notices {
@@ -175,7 +174,7 @@ impl Notices {
         &mut self,
         batch: Vec<NotificationItem>,
         popup: bool,
-        now: i64,
+        now: Mono,
         out: &mut Vec<Command>,
     ) {
         let mut known: HashSet<String> = self.items.iter().map(|n| n.key.clone()).collect();
@@ -193,7 +192,7 @@ impl Notices {
         if popup && !self.viewing {
             request(&mut self.images, &first, out);
             self.popup = Some(first);
-            self.dismiss_at = now + POPUP_MS;
+            self.stay.start(POPUP_MS, POPUP_LINGER_MS, now);
         }
         self.save(out);
         self.request_listed(out);
@@ -250,18 +249,8 @@ impl Notices {
         }
     }
 
-    pub fn show_popup(&mut self, on: bool, now: i64) {
-        if on && !self.shown {
-            self.dismiss_at = now + POPUP_MS;
-        }
-        self.shown = on;
-    }
-
-    pub fn hover_popup(&mut self, on: bool, now: i64) {
-        self.hovered = on;
-        if !on {
-            self.dismiss_at = self.dismiss_at.max(now + POPUP_LINGER_MS);
-        }
+    pub fn show_popup(&mut self, shown: bool, hovered: bool, now: Mono) {
+        self.stay.show(shown, hovered, now);
     }
 
     pub fn open_popup(&mut self, out: &mut Vec<Command>) {
@@ -275,13 +264,12 @@ impl Notices {
         self.popup = None;
     }
 
-    pub fn next(&self) -> Option<i64> {
-        (self.popup.is_some() && self.shown && !self.hovered).then_some(self.dismiss_at)
+    pub fn next(&self) -> Option<Mono> {
+        self.stay.due().filter(|_| self.popup.is_some())
     }
 
-    pub fn tick(&mut self, now: i64) {
-        self.dismiss_at = self.dismiss_at.min(now + POPUP_MS);
-        if self.next().is_some_and(|at| now >= at) {
+    pub fn tick(&mut self, now: Mono) {
+        if self.stay.over(now) {
             self.close_popup();
         }
     }
@@ -315,7 +303,7 @@ fn request(images: &mut HashMap<String, Image>, notice: &Notice, out: &mut Vec<C
 mod tests {
     use super::*;
 
-    const NOW: i64 = 1_790_000_000_000;
+    const NOW: Mono = Mono(1_790_000_000_000);
 
     fn item(id: i64, arrival: i64) -> NotificationItem {
         NotificationItem {
@@ -363,7 +351,7 @@ mod tests {
         let mut out = Vec::new();
         n.remove("none", &mut out);
         assert_eq!(stored(&out), [&saved()]);
-        n.take(vec![item(9, NOW)], false, NOW, &mut out);
+        n.take(vec![item(9, 1_790_000_000_000)], false, NOW, &mut out);
         let again = Notices::load(stored(&out).last().copied());
         assert_eq!(keys(&again), keys(&n));
         assert_eq!(again.items[0].item.body, "晚上一起吃饭");
@@ -441,9 +429,9 @@ mod tests {
         assert_eq!(n.next(), None);
         n.tick(NOW + 60_000);
         assert!(n.popup.is_some());
-        n.show_popup(true, NOW + 60_000);
+        n.show_popup(true, false, NOW + 60_000);
         assert_eq!(n.next(), Some(NOW + 65_000));
-        n.show_popup(true, NOW + 62_000);
+        n.show_popup(true, false, NOW + 62_000);
         n.tick(NOW + 64_999);
         assert!(n.popup.is_some());
         n.tick(NOW + 65_000);
@@ -454,29 +442,19 @@ mod tests {
     #[test]
     fn popup_waits_under_the_pointer() {
         let mut n = popped();
-        n.show_popup(true, NOW);
-        n.hover_popup(true, NOW + 1000);
+        n.show_popup(true, false, NOW);
+        n.show_popup(true, true, NOW + 1000);
         assert_eq!(n.next(), None);
         n.tick(NOW + 9000);
         assert!(n.popup.is_some());
-        n.hover_popup(false, NOW + 9000);
+        n.show_popup(true, false, NOW + 9000);
         assert_eq!(n.next(), Some(NOW + 11_000));
-        n.hover_popup(true, NOW + 9100);
+        n.show_popup(true, true, NOW + 9100);
         n.close_popup();
         n.take(vec![item(2, 20)], true, NOW + 9200, &mut Vec::new());
         assert_eq!(n.next(), None);
-        n.hover_popup(false, NOW + 9300);
+        n.show_popup(true, false, NOW + 9300);
         assert_eq!(n.next(), Some(NOW + 14_200));
-    }
-
-    #[test]
-    fn popup_leaves_even_if_the_clock_is_set_back() {
-        let mut n = popped();
-        n.show_popup(true, NOW);
-        let back = NOW - 3_600_000;
-        n.tick(back);
-        n.tick(back + POPUP_MS);
-        assert!(n.popup.is_none());
     }
 
     #[test]

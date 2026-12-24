@@ -82,11 +82,11 @@ impl Panel {
 
     fn hero(&self, one: &AgentSession, cx: &App) -> Hero {
         let store = self.store.read(cx);
-        let (lang, now) = (store.lang(), store.ms(cx));
+        let (lang, now) = (store.lang(), store.now(cx));
         let all = &store.model.agents;
         let mixed = all.mixed();
         let waits = one.phase == Phase::Waiting;
-        let stale = agents::stale_minutes(one, now);
+        let stale = agents::stale_minutes(one, now.ms());
         let under = match (one.phase, stale) {
             (Phase::Idle, _) => String::new(),
             (Phase::Waiting, _) if mixed => one.name().into(),
@@ -108,7 +108,7 @@ impl Panel {
                 (Phase::Working, None) => None,
                 _ => Some(s::agents_clear(lang)),
             },
-            spent: all.spent(one, now).map(|minutes| {
+            spent: all.spent(one, now.awake).map(|minutes| {
                 let time = if minutes < 60 {
                     s::agents_minutes(lang, minutes)
                 } else {

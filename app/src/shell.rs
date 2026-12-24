@@ -129,7 +129,8 @@ async fn open(
         follow_system(cx);
         let light = is_light(cx.window_appearance());
         let lang = system_lang();
-        let store = cx.new(|cx| Store::new(saved, persist::get, lang, light, Clock::System, cx));
+        let clock = Clock::System(island_windows::uptime::uptime);
+        let store = cx.new(|cx| Store::new(saved, persist::get, lang, light, clock, cx));
         // 启动命令在本次更新结束时发出
         cx.subscribe(&store, move |store, command: &Command, cx| match command {
             Command::OpenSettings(section) => opener.open(&store, *section, cx),

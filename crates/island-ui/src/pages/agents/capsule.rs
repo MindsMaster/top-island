@@ -109,9 +109,8 @@ impl Capsule {
             undo.on_click(cx.listener(|this, _, _, cx| {
                 this.store.update(cx, |store, cx| {
                     store.act(cx, |model, now, out| {
-                        let now = now.timestamp().as_millisecond();
                         let (tasks, alarms) = (&mut model.tasks, &mut model.alarms);
-                        model.agents.undo(tasks, alarms, now, out);
+                        model.agents.undo(tasks, alarms, now.mono, out);
                     });
                 });
             }))
