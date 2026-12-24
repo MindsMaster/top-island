@@ -953,11 +953,11 @@ mod tests {
         let mut a = Agents::default();
         a.set_sessions(vec![done], &at(T0 + 20_000));
         assert_eq!(shown(&a, T0 + 20_000), None);
-        assert_eq!(a.next(T0 + 20_000), None);
+        assert_eq!(next(&a, T0 + 20_000), None);
 
         let mut r = Run::new();
         r.agents = Agents::default();
-        r.now += 40 * 60_000;
+        r.now = at(T0 + 40 * 60_000);
         r.report("abc", 1, None);
         r.wait(4);
         assert_eq!(r.spent(), None);

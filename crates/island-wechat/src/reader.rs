@@ -631,7 +631,7 @@ mod tests {
         insert_msg(&conn, &table, 3, 1002, 7, "wxid_a:\n你好");
         insert_msg(&conn, &table, 4, 1003, 9, "wxid_a:\n你好");
 
-        let msgs = read_messages_from(&conn, 0, "wxid_me");
+        let msgs = read(&conn, &mut HashMap::new(), "wxid_me");
         let texts: Vec<&str> = msgs.iter().map(|m| m.content.as_str()).collect();
         assert_eq!(texts, ["你好", "wxid_a:\n你好", "wxid_a:\n你好", "你好"]);
     }

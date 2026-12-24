@@ -439,9 +439,8 @@ fn finished_countdown_fades_without_jumping_back() {
     let mut s = stage(json!([]));
     begin(&mut s, 720);
     s.data(|store, cx| {
-        let long = jiff::SignedDuration::from_secs(720 * 60 - 2);
-        let start = store.now(cx).saturating_sub(long);
-        store.act(cx, |model, _, _| model.alarms.start(&start));
+        let start = store.now(cx).mono + -(720 * 60 - 2) * 1_000;
+        store.act(cx, |model, _, _| model.alarms.start(start));
     });
     s.run(500);
     let last = s.bounds("remain").size.width;

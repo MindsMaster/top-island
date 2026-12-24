@@ -443,10 +443,7 @@ fn a_line_growing_under_the_pointer_keeps_the_hover() {
         time_ms: 0,
         text: "把旧版本存档迁移到新的分块格式".repeat(4),
     };
-    let data = LyricsData {
-        lines: vec![line],
-        duration_ms: 0,
-    };
+    let data = LyricsData { lines: vec![line] };
     s.data(|store, cx| store.receive(Event::Lyrics("demo:1".into(), Some(data)), cx));
     s.run(32);
     let side = at - point(px(300.0), px(0.0));
