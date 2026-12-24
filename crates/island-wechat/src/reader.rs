@@ -141,16 +141,28 @@ pub(crate) fn open_decrypted(
     key: &[u8; KEY_SIZE],
     db_path: &Path,
 ) -> Result<(Connection, [u8; SALT_SIZE])> {
+    let wal = read_wal(db_path)?;
     let file = std::fs::read(db_path).map_err(|e| WeChatError::io("读取消息库", e))?;
-    let wal = match std::fs::read(wal_path_of(db_path)) {
-        Ok(wal) => Some(wal),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => return Err(WeChatError::io("读取 WAL", e)),
-    };
+    // 期间 WAL 从头重写会拼出旧库
+    if wal_header(&read_wal(db_path)?) != wal_header(&wal) {
+        return Err(WeChatError::api("读取 WAL", "读取期间已重写"));
+    }
     let mut plain = decrypt::decrypt_database_with_wal(key, &file, wal.as_deref())
         .ok_or(WeChatError::InvalidKey)?;
     let salt = std::array::from_fn(|i| file[i]);
     Ok((connection_from_bytes(&mut plain)?, salt))
+}
+
+fn read_wal(db_path: &Path) -> Result<Option<Vec<u8>>> {
+    match std::fs::read(wal_path_of(db_path)) {
+        Ok(wal) => Ok(Some(wal)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(WeChatError::io("读取 WAL", e)),
+    }
+}
+
+fn wal_header(wal: &Option<Vec<u8>>) -> Option<&[u8]> {
+    wal.as_ref()?.get(..decrypt::WAL_HEADER_SIZE)
 }
 
 pub(crate) fn wal_path_of(db_path: &Path) -> std::path::PathBuf {

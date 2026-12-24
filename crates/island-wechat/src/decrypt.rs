@@ -18,7 +18,7 @@ pub const KEY_SIZE: usize = 32;
 pub const KDF_ROUNDS: u32 = 256000;
 
 const SQLITE_HEADER: &[u8; 16] = b"SQLite format 3\0";
-const WAL_HEADER_SIZE: usize = 32;
+pub(crate) const WAL_HEADER_SIZE: usize = 32;
 const WAL_FRAME_HEADER_SIZE: usize = 24;
 
 type Aes256CbcDec = cbc::Decryptor<aes::Aes256>;
