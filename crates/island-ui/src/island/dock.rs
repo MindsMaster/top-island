@@ -165,23 +165,16 @@ impl Island {
                         .children(dot)
                         .children(unseen.then(|| badge(c.danger, ring)))
                         .when(live, |el| {
-                            el.on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                                // 点开胶囊的连击不能落到导航上
-                                if event.click_count() < 2 {
-                                    this.open(page, window, cx);
-                                }
-                            }))
+                            el.on_click(
+                                cx.listener(move |this, _, window, cx| this.open(page, window, cx)),
+                            )
                         }),
                 )
         });
         let gear = tab(GEAR, "gear", s::open_settings(look.lang), false)
             .children(ready.then(|| badge(c.danger, c.surface)))
             .when(live, |el| {
-                el.on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
-                    if event.click_count() < 2 {
-                        this.settings(window, cx);
-                    }
-                }))
+                el.on_click(cx.listener(|this, _, window, cx| this.settings(window, cx)))
             });
         let row = div()
             .absolute()

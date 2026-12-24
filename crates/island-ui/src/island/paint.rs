@@ -277,6 +277,8 @@ impl Render for Island {
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::lift))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::release))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::release))
+            // 换场时有遮挡 靠元素自身收不到
+            .child(self.second_clicks())
             .when(self.edge_shown.value() > 0.0, |el| {
                 el.child(
                     div()

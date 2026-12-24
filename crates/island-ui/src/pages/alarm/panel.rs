@@ -1,7 +1,7 @@
 use gpui::prelude::*;
 use gpui::{
-    canvas, div, px, AnyElement, App, Context, DismissEvent, Div, Entity, FocusHandle, FontWeight,
-    MouseDownEvent, SharedString, Window,
+    div, px, AnyElement, App, Context, DismissEvent, Div, Entity, FocusHandle, FontWeight,
+    SharedString, Window,
 };
 use island_state::alarm::{Alarm, Alarms};
 use island_state::message::Sound;
@@ -27,8 +27,6 @@ pub struct Panel {
     editing: bool,
     choosing: bool,
     tall: Spring,
-    /// 换过内容 双击的第二下不算
-    fresh: bool,
     focus: FocusHandle,
 }
 
@@ -42,7 +40,6 @@ impl Panel {
             editing: false,
             choosing: false,
             tall: Spring::at(0.0, cx.background_executor().now()),
-            fresh: false,
             focus: cx.focus_handle(),
         };
         let now = cx.background_executor().now();
@@ -82,7 +79,7 @@ impl Panel {
     fn show(&mut self, editing: bool, choosing: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.editing = editing;
         self.choosing = choosing;
-        self.fresh = true;
+        self.store.update(cx, |store, _| store.fresh = true);
         window.focus(&self.focus, cx);
         cx.notify();
     }
@@ -281,39 +278,20 @@ impl Render for Panel {
         if !self.tall.settled() {
             window.request_animation_frame();
         }
-        let (me, guard) = (cx.entity(), cx.entity());
-        div()
-            .size_full()
-            .track_focus(&self.focus)
-            // 换场时有遮挡 靠元素自身收不到
-            .child(canvas(
-                |_, _, _| {},
-                move |_, (), window, _| {
-                    window.on_mouse_event(move |event: &MouseDownEvent, phase, _, cx| {
-                        if !phase.capture() {
-                            return;
-                        }
-                        if event.click_count == 1 {
-                            guard.update(cx, |this, _| this.fresh = false);
-                        } else if guard.read(cx).fresh {
-                            cx.stop_propagation();
-                        }
-                    });
-                },
-            ))
-            .child(Swap::new(
-                "body",
-                self.editing,
-                self.editing.into(),
-                move |editing, _, cx| -> AnyElement {
-                    me.update(cx, |this, cx| {
-                        if *editing {
-                            this.editor.clone().into_any_element()
-                        } else {
-                            this.render_home(cx).into_any_element()
-                        }
-                    })
-                },
-            ))
+        let me = cx.entity();
+        div().size_full().track_focus(&self.focus).child(Swap::new(
+            "body",
+            self.editing,
+            self.editing.into(),
+            move |editing, _, cx| -> AnyElement {
+                me.update(cx, |this, cx| {
+                    if *editing {
+                        this.editor.clone().into_any_element()
+                    } else {
+                        this.render_home(cx).into_any_element()
+                    }
+                })
+            },
+        ))
     }
 }

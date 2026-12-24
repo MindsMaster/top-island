@@ -46,6 +46,8 @@ pub struct Store {
     pub cover: Option<Cover>,
     /// 停播后封面留到淡完
     parting: Option<Task<()>>,
+    /// 内容换过 双击的第二下不算
+    pub fresh: bool,
     clock: Clock,
     /// 系统是否浅色
     light: bool,
@@ -80,6 +82,7 @@ impl Store {
             model,
             cover: None,
             parting: None,
+            fresh: false,
             clock,
             light,
             avatars: HashMap::new(),

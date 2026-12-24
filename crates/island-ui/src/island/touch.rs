@@ -1,6 +1,25 @@
 use super::*;
 
 impl Island {
+    pub(super) fn second_clicks(&self) -> Canvas<()> {
+        let store = self.store.clone();
+        canvas(
+            |_, _, _| {},
+            move |_, (), window, _| {
+                window.on_mouse_event(move |event: &MouseDownEvent, phase, _, cx| {
+                    if !phase.capture() {
+                        return;
+                    }
+                    if event.click_count == 1 {
+                        store.update(cx, |store, _| store.fresh = false);
+                    } else if store.read(cx).fresh {
+                        cx.stop_propagation();
+                    }
+                });
+            },
+        )
+    }
+
     pub(super) fn hold(&mut self, event: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         self.pressed |= event.button == MouseButton::Left;
         self.report(cx);
@@ -73,8 +92,7 @@ impl Island {
         let by = event.position - drag.start;
         let (dx, dy) = (f32::from(by.x), f32::from(by.y));
         if !drag.moved && dx.hypot(dy) <= DRAG_SLOP {
-            // 双击的第二下不再算一次
-            if self.mode != Mode::Large && event.click_count < 2 {
+            if self.mode != Mode::Large {
                 self.click(window, cx);
             }
         } else if self.mode == Mode::Large {

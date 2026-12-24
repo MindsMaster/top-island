@@ -5,10 +5,10 @@ use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
 use gpui::{
-    div, img, point, px, size, AnyElement, AnyView, App, Bounds, BoxShadow, Canvas, ClickEvent,
-    Context, Div, Entity, EventEmitter, FocusHandle, FontWeight, Hsla, KeyDownEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, Pixels, Point, ScrollEvent, Size,
-    Task as Job, Window,
+    canvas, div, img, point, px, size, AnyElement, AnyView, App, Bounds, BoxShadow, Canvas,
+    ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, FontWeight, Hsla, KeyDownEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, Pixels, Point,
+    ScrollEvent, Size, Task as Job, Window,
 };
 use island_agents::hub::Phase;
 use island_state::agents::Capsule;
@@ -515,6 +515,7 @@ impl Island {
             self.before = self.width.target().max(self.width.value().ceil());
             self.asking = None;
         }
+        self.store.update(cx, |store, _| store.fresh = true);
         self.stage.shoot(feel);
         // 窗口藏着时不画 只能在这里清
         self.layers

@@ -355,3 +355,21 @@ fn a_lone_reading_sits_in_the_middle() {
     assert!(s.bounds("weather-city").right() < s.bounds("weather-places").left());
     assert!(!s.wants_frame());
 }
+
+#[test]
+fn second_half_of_a_double_click_on_a_city_is_ignored() {
+    for wait in [0, 64, 400] {
+        let mut s = stage();
+        let tab = s.center("weather-tab-3");
+        press(&mut s, "weather-city");
+        s.settle();
+        let row = s.bounds("weather-place-0");
+        assert!(row.contains(&tab));
+        s.click(tab);
+        s.run(wait);
+        s.click_again(tab, 2);
+        s.settle();
+        assert_eq!(view(&mut s), View::Today, "{wait}");
+        assert!(s.find("weather-place-0").is_none());
+    }
+}

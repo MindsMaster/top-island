@@ -57,6 +57,7 @@ impl Panel {
     pub fn pick(&mut self, id: &str, cx: &mut Context<Self>) {
         self.toggle(cx);
         self.store.update(cx, |store, cx| {
+            store.fresh = true;
             store.act(cx, |model, _, out| {
                 model.change(|settings| settings.weather.active = id.into(), out);
             });

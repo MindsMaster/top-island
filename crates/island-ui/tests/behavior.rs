@@ -538,3 +538,47 @@ fn waking_up_catches_up_at_once() {
     });
     assert!(ringing);
 }
+
+#[test]
+fn fast_clicks_inside_a_page_all_count() {
+    let shots = [true, false].map(|chain| {
+        let mut s = Stage::full(DARK, 1.0).unwrap();
+        for (dock, name) in [("dock-music", "next"), ("dock-calendar", "calendar-next")] {
+            s.open(Page::Weather);
+            let at = s.center(dock);
+            s.click(at);
+            s.settle();
+            s.sent();
+            let next = s.center(name);
+            for count in 1..=3 {
+                s.click_again(next, if chain { count } else { 1 });
+                s.run(64);
+            }
+            if name == "next" {
+                let sent = s.sent();
+                let next = |c: &&Command| matches!(c, Command::Music(_));
+                assert_eq!(sent.iter().filter(next).count(), 3);
+            }
+        }
+        s.away();
+        s.settle();
+        s.shot().unwrap()
+    });
+    assert!(shots[0] == shots[1]);
+}
+
+#[test]
+fn double_click_on_the_gear_opens_settings_once() {
+    for wait in [0, 64, 400] {
+        let mut s = opened();
+        let gear = s.bounds("dock-message").center() + point(px(40.0), px(0.0));
+        s.click(gear);
+        s.run(wait);
+        s.click_again(gear, 2);
+        s.settle();
+        let sent = s.sent();
+        let settings = |c: &&Command| matches!(c, Command::OpenSettings(_));
+        assert_eq!(sent.iter().filter(settings).count(), 1, "{wait}");
+        assert_eq!(s.island(|i| i.mode()), Mode::Still, "{wait}");
+    }
+}
