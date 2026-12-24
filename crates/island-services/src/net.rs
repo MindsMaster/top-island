@@ -30,7 +30,7 @@ pub(crate) fn image(url: &str) -> Option<Arc<[u8]>> {
     let mut resp = match agent(IMAGE_TIMEOUT).get(url).call() {
         Ok(r) => r,
         Err(e) => {
-            eprintln!("[image] 拉取失败({url}): {e}");
+            eprintln!("[image] 拉取失败: {e}");
             return None;
         }
     };
@@ -38,16 +38,16 @@ pub(crate) fn image(url: &str) -> Option<Arc<[u8]>> {
     let limit = (MAX_IMAGE_BYTES + 1) as u64;
     match resp.body_mut().with_config().limit(limit).read_to_vec() {
         Ok(bytes) if bytes.len() > MAX_IMAGE_BYTES => {
-            eprintln!("[image] 拒绝（超过 2MB）: {url}");
+            eprintln!("[image] 拒绝（超过 2MB）");
             None
         }
         Ok(bytes) if !media::is_image(&bytes) => {
-            eprintln!("[image] 拒绝（内容不是受支持的图片）: {url}");
+            eprintln!("[image] 拒绝（内容不是受支持的图片）");
             None
         }
         Ok(bytes) => Some(bytes.into()),
         Err(e) => {
-            eprintln!("[image] 读取响应失败({url}): {e}");
+            eprintln!("[image] 读取响应失败: {e}");
             None
         }
     }

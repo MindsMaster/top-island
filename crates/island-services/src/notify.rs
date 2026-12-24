@@ -320,7 +320,7 @@ fn read_local(path_text: &str) -> Option<Arc<[u8]>> {
     let path = Path::new(path_text);
     match std::fs::metadata(path) {
         Ok(meta) if meta.len() as usize > MAX_IMAGE_BYTES => {
-            eprintln!("[notify] 拒绝通知图片（超过 2MB）: {}", path.display());
+            eprintln!("[notify] 拒绝通知图片（超过 2MB）");
             return None;
         }
         // 瞬态文件不刷日志
@@ -328,7 +328,7 @@ fn read_local(path_text: &str) -> Option<Arc<[u8]>> {
             return None;
         }
         Err(e) => {
-            eprintln!("[notify] 通知图片不可读({}): {e}", path.display());
+            eprintln!("[notify] 通知图片不可读: {e}");
             return None;
         }
         _ => {}
@@ -339,15 +339,12 @@ fn read_local(path_text: &str) -> Option<Arc<[u8]>> {
             return None;
         }
         Err(e) => {
-            eprintln!("[notify] 读取通知图片失败({}): {e}", path.display());
+            eprintln!("[notify] 读取通知图片失败: {e}");
             return None;
         }
     };
     if !media::is_image(&bytes) {
-        eprintln!(
-            "[notify] 拒绝通知图片（内容不是受支持的图片）: {}",
-            path.display()
-        );
+        eprintln!("[notify] 拒绝通知图片（内容不是受支持的图片）");
         return None;
     }
     Some(bytes.into())

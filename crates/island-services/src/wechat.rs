@@ -238,7 +238,7 @@ fn run(stop: Arc<AtomicBool>, generation: u64) {
     let acct = island_wechat::discover_account();
     eprintln!(
         "[wechat] account={} dbFiles={}",
-        acct.as_ref().map(|a| a.wxid.as_str()).unwrap_or("none"),
+        acct.is_some(),
         message_db_files(&data_dir).len()
     );
 
