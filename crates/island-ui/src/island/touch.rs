@@ -32,7 +32,6 @@ impl Island {
             self.drop_drag(cx);
             self.report(cx);
         }
-        let floor = if self.tucked { DRAG_DOWN } else { 0.0 };
         if let Some(drag) = &mut self.drag {
             let by = event.position - drag.start;
             let (dx, dy) = (f32::from(by.x), f32::from(by.y));
@@ -40,7 +39,7 @@ impl Island {
             drag.by = if self.mode == Mode::Large {
                 point(dx * SWIPE_FOLLOW, 0.0)
             } else {
-                point(0.0, dy.clamp(-DRAG_UP, floor))
+                point(0.0, dy.clamp(-DRAG_UP, 0.0))
             };
             cx.notify();
         } else if let Some(hot) = &self.hot {
@@ -85,14 +84,9 @@ impl Island {
                     self.open(*page, window, cx);
                 }
             }
-        } else if dy.abs() >= DRAG_TRIGGER && dy.abs() > dx.abs() {
-            if dy < 0.0 {
-                self.tucked |= !self.fullscreen;
-                self.collapse(window, cx);
-            } else {
-                self.tucked = false;
-                self.sync(window, cx);
-            }
+        } else if -dy >= DRAG_TRIGGER && -dy > dx.abs() {
+            self.tucked |= !self.fullscreen;
+            self.collapse(window, cx);
         }
         if !self.hovered && self.mode != Mode::Large && !self.away() {
             self.leave(window, cx);

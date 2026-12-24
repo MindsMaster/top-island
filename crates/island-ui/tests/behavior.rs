@@ -220,6 +220,20 @@ fn drag_up_hides_and_edge_brings_back() {
     assert!(!s.island(|i| i.hidden()));
     s.point_to(FAR);
     s.settle();
+    assert!(!s.island(|i| i.hidden()));
+}
+
+#[test]
+fn fullscreen_peek_hides_again_on_leave() {
+    let mut s = stage();
+    s.change(|i, window, cx| i.set_fullscreen(true, window, cx));
+    s.settle();
+    s.point_to(FAR);
+    s.point_to(point(px(WINDOW.width / 2.0), px(1.0)));
+    s.run(800);
+    assert!(!s.island(|i| i.hidden()));
+    s.point_to(FAR);
+    s.settle();
     assert!(s.island(|i| i.hidden()));
 }
 

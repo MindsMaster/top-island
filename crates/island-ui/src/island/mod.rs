@@ -57,7 +57,6 @@ const LEAVE_DELAY: u64 = 350;
 const DRAG_SLOP: f32 = 5.0;
 const DRAG_TRIGGER: f32 = 20.0;
 const DRAG_UP: f32 = 32.0;
-const DRAG_DOWN: f32 = 12.0;
 const SWIPE_TRIGGER: f32 = 40.0;
 const SWIPE_FOLLOW: f32 = 0.35;
 
@@ -314,7 +313,8 @@ impl Island {
             };
             self.later(delay, window, cx, |this, window, cx| {
                 if this.drag.is_none() {
-                    this.peeking = this.tucked || this.fullscreen;
+                    this.peeking = this.fullscreen;
+                    this.tucked &= this.fullscreen;
                     this.mode = Mode::Quick;
                     this.sync(window, cx);
                 }

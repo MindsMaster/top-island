@@ -80,8 +80,7 @@ fn cutting_a_flight_short_does_not_keep_drawing() {
 #[test]
 fn peek_ends_after_a_drag_that_leaves_the_island() {
     let mut s = stage();
-    let at = s.center("pill");
-    s.drag(at, 0.0, -30.0);
+    s.change(|i, window, cx| i.set_fullscreen(true, window, cx));
     s.settle();
     s.point_to(FAR);
     s.point_to(point(px(WINDOW.width / 2.0), px(1.0)));
