@@ -150,6 +150,8 @@ fn island_started_later_knows_the_report_is_old() {
     drop(spare);
     let mut agent = Agent::start(EXE, port, &["mcp"]);
     agent.call("report_progress", json!({ "stages": ["a"], "step": 1 }));
+    // Windows 对空端口会自行重连
+    std::thread::sleep(Duration::from_millis(1500));
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).unwrap();
     let (tx, rx) = channel();
     let _server = Server::start(listener, AgentsConfig::default(), Vec::new(), Probe(tx));
