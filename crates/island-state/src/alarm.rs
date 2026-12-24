@@ -80,6 +80,13 @@ pub enum Ringing {
 }
 
 impl Ringing {
+    fn live(&self, list: &[Alarm]) -> bool {
+        match self {
+            Self::Alarm { id, .. } => list.iter().any(|a| a.id == *id && a.enabled),
+            Self::Countdown => true,
+        }
+    }
+
     pub fn text(&self, lang: Lang) -> String {
         match (self, lang) {
             (Self::Alarm { label, time, .. }, Lang::Zh) if label.is_empty() => {
@@ -142,10 +149,7 @@ impl Alarms {
     }
 
     fn save(&mut self, out: &mut Vec<Command>) {
-        self.snoozed.retain(|(_, ringing)| match ringing {
-            Ringing::Alarm { id, .. } => self.list.iter().any(|a| a.id == *id && a.enabled),
-            Ringing::Countdown => true,
-        });
+        self.snoozed.retain(|(_, ringing)| ringing.live(&self.list));
         let sound = self
             .sound
             .as_ref()
@@ -292,8 +296,10 @@ impl Alarms {
     pub fn snooze(&mut self, now: &ZonedDateTime, out: &mut Vec<Command>) {
         if let Some(ringing) = self.ringing.clone() {
             self.stop(out);
-            self.snoozed
-                .push((now.timestamp().as_millisecond() + SNOOZE, ringing));
+            if ringing.live(&self.list) {
+                self.snoozed
+                    .push((now.timestamp().as_millisecond() + SNOOZE, ringing));
+            }
         }
     }
 
@@ -721,6 +727,25 @@ mod tests {
             assert!(a.ringing.is_none());
             a.tick(&at("2026-12-23T07:45"), &mut vec![]);
             assert_eq!(label(&a).as_deref(), Some("闹钟 07:35"));
+        }
+    }
+
+    #[test]
+    fn a_ringing_alarm_already_gone_cannot_be_snoozed() {
+        for delete in [false, true] {
+            let mut a = alarms(&[("a", "07:30", &[])]);
+            let now = at("2026-12-23T07:30");
+            a.tick(&now, &mut vec![]);
+            if delete {
+                a.remove("a", &mut vec![]);
+            } else {
+                a.toggle("a", &mut vec![]);
+            }
+            let mut out = vec![];
+            a.snooze(&now, &mut out);
+            assert_eq!(out, [Command::Ring(None)]);
+            a.tick(&at("2026-12-23T07:40"), &mut vec![]);
+            assert!(a.ringing.is_none());
         }
     }
 }
