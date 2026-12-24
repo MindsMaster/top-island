@@ -321,7 +321,7 @@ fn load_lyrics(shared: &Mutex<Shared>, dir: &Path) -> bool {
     };
     let lyrics = LocalLyrics {
         key: format!("qqmusic:{}", content_hash(text.as_bytes())),
-        data: Arc::new(LyricsData { lines, duration_ms }),
+        data: Arc::new(LyricsData { lines }),
     };
     let mut s = shared.lock().unwrap_or_else(|e| e.into_inner());
     if s.song.as_ref() != Some(&song) {

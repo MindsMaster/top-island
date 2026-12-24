@@ -48,7 +48,6 @@ fn lyrics<'a>(lines: impl IntoIterator<Item = (i64, &'a str)>) -> LyricsData {
     });
     LyricsData {
         lines: lines.collect(),
-        duration_ms: 214_000,
     }
 }
 

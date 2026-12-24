@@ -468,10 +468,7 @@ mod tests {
     }
 
     fn lyrics() -> Option<LyricsData> {
-        Some(LyricsData {
-            lines: lines(),
-            duration_ms: 0,
-        })
+        Some(LyricsData { lines: lines() })
     }
 
     fn started() -> Music {

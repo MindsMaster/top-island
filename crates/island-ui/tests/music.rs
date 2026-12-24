@@ -39,7 +39,6 @@ fn sing(s: &mut Stage, lines: &[(i64, &str)]) {
     });
     let data = LyricsData {
         lines: lines.collect(),
-        duration_ms: 0,
     };
     send(s, Event::Lyrics("demo:1".into(), Some(data)));
 }

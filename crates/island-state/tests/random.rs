@@ -150,7 +150,6 @@ fn event(r: &mut Rng, m: &Model, now: &ZonedDateTime) -> Event {
         3 => Event::Lyrics(
             format!("l{}", r.n(3)),
             r.yes(80).then(|| LyricsData {
-                duration_ms: 0,
                 lines: {
                     let sorted = r.yes(70);
                     let mut v: Vec<_> = (0..r.n(60))

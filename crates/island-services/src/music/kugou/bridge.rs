@@ -170,19 +170,12 @@ fn parse_lyrics(v: &serde_json::Value) -> Option<(String, LocalLyrics)> {
             })
         })
         .collect();
-    let data = LyricsData {
-        lines,
-        duration_ms: v
-            .get("lengthMs")
-            .and_then(serde_json::Value::as_i64)
-            .unwrap_or(0),
-    };
     let key = format!("kugou:{}", content_hash(v.to_string().as_bytes()));
     Some((
         title,
         LocalLyrics {
             key,
-            data: Arc::new(data),
+            data: Arc::new(LyricsData { lines }),
         },
     ))
 }
@@ -216,7 +209,6 @@ mod tests {
         assert_eq!(title, "洗牌 (Live)");
         assert_eq!(l.data.lines.len(), 2);
         assert_eq!(l.data.lines[1].time_ms, 35_504);
-        assert_eq!(l.data.duration_ms, 152_297);
         assert!(l.key.starts_with("kugou:"));
         assert!(parse_progress(&v).is_none());
     }

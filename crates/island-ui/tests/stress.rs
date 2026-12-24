@@ -214,7 +214,6 @@ impl Hand {
         });
         let data = LyricsData {
             lines: lines.collect(),
-            duration_ms: 200_000,
         };
         self.give(Event::Lyrics(id, Some(data)));
     }

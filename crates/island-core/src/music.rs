@@ -31,8 +31,6 @@ pub struct LyricLine {
 #[derive(Debug, Clone)]
 pub struct LyricsData {
     pub lines: Vec<LyricLine>,
-    /// SMTC 无时间轴时用于估算进度
-    pub duration_ms: i64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

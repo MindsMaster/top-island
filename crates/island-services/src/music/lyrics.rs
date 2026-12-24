@@ -105,32 +105,18 @@ pub fn parse_lrc(lrc: &str) -> Vec<LyricLine> {
 }
 
 pub fn fetch_163_by_id(song_id: &str) -> Option<LyricsData> {
-    let lyric_url = format!("https://music.163.com/api/song/lyric?id={song_id}&lv=-1&kv=-1&tv=-1");
-    let detail_url =
-        format!("https://music.163.com/api/song/detail?id={song_id}&ids=%5B{song_id}%5D");
-    let detail_thread = std::thread::spawn(move || fetch_json(&detail_url));
-    let lyric = fetch_json(&lyric_url);
-    let detail = detail_thread.join().ok().flatten();
-    let lrc = lyric
-        .as_ref()
-        .and_then(|j| j.get("lrc"))
-        .and_then(|l| l.get("lyric"))
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
-    let duration_ms = detail
-        .as_ref()
-        .and_then(|j| j.get("songs"))
-        .and_then(|s| s.as_array())
-        .and_then(|a| a.first())
-        .and_then(|s| s.get("duration"))
-        .and_then(|d| d.as_i64())
-        .unwrap_or(0);
-    if lrc.is_empty() && duration_ms == 0 {
+    read_163_lyric(&fetch_json(&format!(
+        "https://music.163.com/api/song/lyric?id={song_id}&lv=-1&kv=-1&tv=-1"
+    ))?)
+}
+
+fn read_163_lyric(reply: &serde_json::Value) -> Option<LyricsData> {
+    if reply["code"].as_i64() != Some(200) {
+        eprintln!("[music:lyrics] 歌词接口返回 code={}", reply["code"]);
         return None;
     }
     Some(LyricsData {
-        lines: parse_lrc(lrc),
-        duration_ms,
+        lines: parse_lrc(reply["lrc"]["lyric"].as_str().unwrap_or("")),
     })
 }
 
@@ -186,6 +172,7 @@ pub fn fetch_163_detail(song_id: &str) -> Option<TrackMeta> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn parse_lrc_extracts_time_and_text() {
@@ -216,6 +203,16 @@ mod tests {
         let lines = parse_lrc("[ti:歌名]\n[ar:歌手]\n[00:01.00]\n[00:02.00]有词");
         assert_eq!(lines.len(), 1);
         assert_eq!(lines[0].text, "有词");
+    }
+
+    #[test]
+    fn only_a_normal_reply_counts_as_no_lyrics() {
+        let lines = |reply| read_163_lyric(&reply).map(|l| l.lines.len());
+        assert_eq!(lines(json!({ "code": 200, "nolyric": true })), Some(0));
+        let timed = json!({ "code": 200, "lrc": { "lyric": "[00:01.00]有词" } });
+        assert_eq!(lines(timed), Some(1));
+        assert_eq!(lines(json!({ "code": -460, "message": "Cheating" })), None);
+        assert_eq!(lines(serde_json::Value::Null), None);
     }
 
     #[test]
