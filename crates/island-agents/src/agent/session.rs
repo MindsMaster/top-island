@@ -9,7 +9,7 @@ Together with your next tool call, call report_progress with step, done and tota
 If nothing can be counted, split the rest of this stage into small steps \
 (unit '小步' or 'steps') and count those. stages stays the same.";
 const REMINDER_NO_STAGES: &str = "The user's progress display is still empty. \
-Together with your next tool call, call report_progress with stages and step.";
+Together with your next tool call, call report_progress with title, stages and step.";
 const NEED_STAGES: &str = "Not shown: no stages yet. Send stages together with step.";
 pub const FINISH_HINT: &str = "When all the work is done, make one last call with finished: true.";
 const TOO_LONG: &str =
@@ -32,6 +32,9 @@ pub struct Session {
     reminded: bool,
     stages: Vec<String>,
     step: usize,
+    title: String,
+    /// 用户起的名字优先
+    named: String,
     /// 子代理即将发起的上报
     subagent_calls: Vec<String>,
     /// 主会话为空串
@@ -48,6 +51,8 @@ impl Session {
             reminded: false,
             stages: Vec::new(),
             step: 1,
+            title: String::new(),
+            named: String::new(),
             subagent_calls: Vec::new(),
             asking: None,
             silent_hooks: hooks,
@@ -75,6 +80,9 @@ impl Session {
                 .map(clip)
                 .collect();
         }
+        if let Some(title) = args["title"].as_str() {
+            self.title = clip(title);
+        }
         if self.stages.is_empty() {
             return Outcome {
                 reply: NEED_STAGES.into(),
@@ -87,6 +95,7 @@ impl Session {
         self.reminded = false;
         let mut frame = json!({
             "t": "report",
+            "title": self.name(),
             "stages": self.stages,
             "step": self.step,
             "finished": flag(&args["finished"]),
@@ -126,7 +135,10 @@ impl Session {
                 self.quiet_since = now;
                 self.reminded = false;
                 self.asking = None;
-                out.frame = Some(base("turn"));
+                self.named = clip(field("title"));
+                let mut turn = base("turn");
+                turn["title"] = self.name().into();
+                out.frame = Some(turn);
             }
             "PreToolUse" if tool == REPORT_TOOL => {
                 if !main {
@@ -196,6 +208,14 @@ impl Session {
             _ => {}
         }
         out
+    }
+
+    fn name(&self) -> &str {
+        if self.named.is_empty() {
+            &self.title
+        } else {
+            &self.named
+        }
     }
 
     fn answered(&mut self, now: Instant) {
@@ -298,6 +318,21 @@ mod tests {
         let f = frame(s.on_report(&json!({ "step": 2 }), None, t));
         assert_eq!(f["stages"], json!(["a", "b", "c"]));
         assert_eq!(f["step"], 2);
+    }
+
+    #[test]
+    fn title_is_kept_until_changed_and_the_users_own_name_wins() {
+        let t = Instant::now();
+        let mut s = Session::new(true, t);
+        let first = json!({ "title": "迁移到 GPUI", "stages": ["a"], "step": 1 });
+        assert_eq!(frame(s.on_report(&first, None, t))["title"], "迁移到 GPUI");
+        let next = json!({ "step": 1 });
+        assert_eq!(frame(s.on_report(&next, None, t))["title"], "迁移到 GPUI");
+        let turn = |title: &str| json!({ "event": "UserPromptSubmit", "title": title });
+        assert_eq!(frame(s.on_hook(&turn("发布"), t))["title"], "发布");
+        let other = json!({ "title": "修歌词", "step": 1 });
+        assert_eq!(frame(s.on_report(&other, None, t))["title"], "发布");
+        assert_eq!(frame(s.on_hook(&turn(""), t))["title"], "修歌词");
     }
 
     #[test]

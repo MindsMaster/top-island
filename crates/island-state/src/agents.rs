@@ -259,9 +259,9 @@ impl Agents {
             .or_else(|| self.ordered().first().copied())
     }
 
-    /// 同一项目用同一工具开了几个会话
+    /// 同名会话用的也是同一工具
     pub fn twin(&self, s: &AgentSession) -> bool {
-        let same = |o: &&AgentSession| (&o.project, &o.source) == (&s.project, &s.source);
+        let same = |o: &&AgentSession| (o.name(), &o.source) == (s.name(), &s.source);
         self.sessions.iter().filter(same).count() > 1
     }
 
@@ -271,9 +271,9 @@ impl Agents {
 
     pub fn asking(&self, s: &AgentSession, lang: Lang) -> String {
         if s.phase != Phase::Waiting {
-            return s.project.clone();
+            return s.name().into();
         }
-        let who = if self.mixed() { &s.source } else { &s.project };
+        let who = if self.mixed() { &s.source } else { s.name() };
         match (s.ask.as_str(), lang) {
             ("question", Lang::Zh) => format!("{who} 等待回答"),
             ("question", Lang::En) => format!("{who} needs an answer"),

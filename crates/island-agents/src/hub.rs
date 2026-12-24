@@ -18,6 +18,8 @@ pub struct AgentSession {
     pub id: u64,
     pub source: String,
     pub project: String,
+    /// 用户或 Agent 起的名字 可空
+    pub title: String,
     pub phase: Phase,
     pub tool: String,
     pub detail: String,
@@ -44,10 +46,21 @@ pub struct Count {
 }
 
 impl AgentSession {
+    pub fn name(&self) -> &str {
+        if self.title.is_empty() {
+            &self.project
+        } else {
+            &self.title
+        }
+    }
+
     fn apply(&mut self, frame: &Value, now: i64) {
         let field = |k: &str| frame[k].as_str().unwrap_or_default().to_string();
         if let Some(name) = last_segment(&field("cwd")) {
             self.project = name;
+        }
+        if let Some(title) = frame["title"].as_str() {
+            self.title = title.into();
         }
         self.active_at = now;
         match frame["t"].as_str().unwrap_or_default() {
@@ -283,6 +296,19 @@ mod tests {
 
     fn report(stages: &[&str], step: usize) -> Value {
         json!({ "t": "report", "stages": stages, "step": step, "finished": false })
+    }
+
+    #[test]
+    fn title_replaces_the_folder_name_and_survives_other_frames() {
+        let mut hub = hub();
+        let mut r = report(&["a"], 1);
+        r["cwd"] = "/home/me/top-island".into();
+        hub.frame(1, &r, 1);
+        assert_eq!(hub.sessions()[0].name(), "top-island");
+        r["title"] = "迁移到 GPUI".into();
+        hub.frame(1, &r, 2);
+        hub.frame(1, &json!({ "t": "thinking" }), 3);
+        assert_eq!(hub.sessions()[0].name(), "迁移到 GPUI");
     }
 
     #[test]

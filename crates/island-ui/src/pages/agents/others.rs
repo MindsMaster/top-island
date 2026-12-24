@@ -69,16 +69,16 @@ pub fn list(hero: u64, rows: Vec<Other>, tall: f32, me: WeakEntity<Panel>) -> Li
 }
 
 fn session(s: &AgentSession, note: SharedString, cx: &App) -> Tap {
-    let (id, project) = (s.id, SharedString::from(s.project.clone()));
+    let (id, name) = (s.id, SharedString::from(s.name().to_string()));
     row(("other", id), cx)
         .child(Meter::new(format!("bar-{id}"), s, BAR))
         .draw(move |touch| {
             div()
                 .relative()
                 .flex_none()
-                .max_w(px(110.0))
+                .max_w(px(140.0))
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(LongText::new(("project", id), project).play(touch.hovered))
+                .child(LongText::new(("name", id), name).play(touch.hovered))
         })
         .child(small(("note", id), note, cx))
 }

@@ -128,6 +128,7 @@ fn tools(hooks: bool, access: AgentsConfig) -> Value {
         "inputSchema": {
             "type": "object",
             "properties": {
+                "title": { "type": "string", "description": "What this session is about, in the user's language, at most 12 Chinese characters or 24 letters. Good: '迁移到 GPUI', 'Payment retries'. Bad: the folder name, or the stage you are on. Send on the first call and when the work turns to something else." },
                 "stages": {
                     "type": "array",
                     "items": { "type": "string" },

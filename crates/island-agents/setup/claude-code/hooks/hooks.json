@@ -12,7 +12,8 @@
             "input": {
               "event": "${hook_event_name}",
               "cwd": "${cwd}",
-              "agent": "${agent_id}"
+              "agent": "${agent_id}",
+              "title": "${session_title}"
             }
           }
         ]

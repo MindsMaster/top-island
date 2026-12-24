@@ -134,7 +134,7 @@ impl Capsule {
         let quick = model.view.mode == Mode::Quick;
         let waits = one.phase == Phase::Waiting;
         let text: SharedString = match one.phase {
-            Phase::Idle => s::agents_done(look.lang, &one.project),
+            Phase::Idle => s::agents_done(look.lang, one.name()),
             _ => agents::focus(one, look.lang).to_string().into(),
         };
         let bar = Pose {
@@ -158,7 +158,7 @@ impl Capsule {
                 .text_size(px(13.0))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(c.ink_2)
-                .child(div().min_w_0().truncate().child(one.project.clone()))
+                .child(div().min_w_0().truncate().child(one.name().to_string()))
                 .children(source.map(|s| div().flex_none().text_color(c.ink_3).child(s)))
         });
         if extra.is_none() {

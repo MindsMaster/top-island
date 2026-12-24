@@ -9,7 +9,7 @@ use serde_json::json;
 const VERY_LONG: &str =
     "把旧版本存档迁移到新的分块格式并逐个校验损坏的条目然后重新生成索引文件再清理临时目录";
 
-const STATES: [Step; 34] = [
+const STATES: [Step; 35] = [
     ("小步", |s| panel(s, vec![work()])),
     ("没有数量", |s| {
         panel(
@@ -82,6 +82,13 @@ const STATES: [Step; 34] = [
     }),
     ("两个来源", |s| panel(s, mixed())),
     ("同项目三个会话", |s| panel(s, twins())),
+    ("会话有名字", |s| {
+        let mut list = many(4);
+        list[1].title = "修复菜单错位".into();
+        list[2].title = "整理第三季度的发布说明".into();
+        list[3].title = "Payment retry backoff".into();
+        panel(s, list);
+    }),
     ("四个会话", |s| panel(s, many(4))),
     ("六个会话", |s| panel(s, many(6))),
     ("六个会话 两行标题", |s| {

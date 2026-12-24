@@ -89,7 +89,7 @@ impl Panel {
         let stale = agents::stale_minutes(one, now);
         let under = match (one.phase, stale) {
             (Phase::Idle, _) => String::new(),
-            (Phase::Waiting, _) if mixed => one.project.clone(),
+            (Phase::Waiting, _) if mixed => one.name().into(),
             (Phase::Waiting, _) => String::new(),
             (_, Some(n)) => s::agents_stale(lang, n).to_string(),
             _ if one.stages.is_empty() => String::new(),
