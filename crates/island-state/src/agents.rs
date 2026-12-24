@@ -360,7 +360,10 @@ pub fn segments(s: &AgentSession) -> usize {
 pub fn focus(s: &AgentSession, lang: Lang) -> &str {
     match (s.phase, stage(s), lang) {
         (Phase::Waiting, ..) if !s.detail.is_empty() => &s.detail,
-        (Phase::Waiting, stage, _) => stage.unwrap_or(&s.tool),
+        (Phase::Waiting, Some(stage), _) => stage,
+        (Phase::Waiting, None, _) if !s.tool.is_empty() => &s.tool,
+        (Phase::Waiting, None, Lang::Zh) => "在 Agent 中确认",
+        (Phase::Waiting, None, Lang::En) => "Review in agent",
         (Phase::Idle, _, Lang::Zh) => "已完成",
         (Phase::Idle, _, Lang::En) => "Completed",
         (Phase::Working, Some(stage), _) => stage,
@@ -729,6 +732,9 @@ mod tests {
         assert_eq!(focus(&s, Lang::Zh), "写测试");
         s.stages.clear();
         assert_eq!(focus(&s, Lang::Zh), "WebFetch");
+        s.tool.clear();
+        assert_eq!(focus(&s, Lang::Zh), "在 Agent 中确认");
+        assert_eq!(focus(&s, Lang::En), "Review in agent");
     }
 
     #[test]
