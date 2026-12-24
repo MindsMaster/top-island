@@ -224,7 +224,6 @@ fn gather(enhancers: &[&'static dyn MusicProvider], mut bases: Vec<ProviderState
         state,
         enhancer: None,
     }));
-    out.retain(|s| !s.state.title.is_empty() || s.state.song_id.is_some());
     out
 }
 
@@ -312,25 +311,5 @@ mod tests {
         assert_eq!(seek.settle(Some(prev)), seek);
         let pause = timeline(12_000, 3_000, 0.0);
         assert_eq!(pause.settle(Some(prev)), pause);
-    }
-
-    #[test]
-    fn a_player_with_nothing_loaded_is_not_shown() {
-        let session = |title: &str| ProviderState {
-            title: title.into(),
-            source_app_id: "cloudmusic.exe".into(),
-            is_playing: false,
-            artist: String::new(),
-            album: None,
-            song_id: None,
-            position_ms: 0,
-            anchor_epoch_ms: 0,
-            rate: 0.0,
-            duration_ms: None,
-            seek_supported: false,
-            artwork_url: None,
-        };
-        assert!(gather(&[], vec![session("")]).is_empty());
-        assert_eq!(gather(&[], vec![session("a")]).len(), 1);
     }
 }

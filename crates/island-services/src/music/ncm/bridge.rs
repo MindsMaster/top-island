@@ -13,6 +13,7 @@ use crate::error::AppResult;
 use crate::music::bridge_server::{BridgeServer, Endpoint};
 use crate::music::catalog::{Catalog, SongRef};
 use crate::music::provider::{Control, MusicProvider, ProviderState};
+use crate::music::smtc::SMTC;
 
 /// 端口与 token 须与 bridge.js 一致
 const ENDPOINT: Endpoint = Endpoint {
@@ -20,6 +21,8 @@ const ENDPOINT: Endpoint = Endpoint {
     port: 52847,
     token: "top-island-ncm-bridge-v1",
 };
+
+const CLAIMS: &str = "cloudmusic";
 
 #[derive(Debug)]
 pub struct NcmBridgeProvider {
@@ -39,7 +42,7 @@ impl NcmBridgeProvider {
                     return false;
                 }
                 *on_frame_state.lock().unwrap_or_else(|e| e.into_inner()) =
-                    Some(parse_state_frame(frame, now_ms()));
+                    parse_state_frame(frame, now_ms());
                 true
             },
             move || *on_close_state.lock().unwrap_or_else(|e| e.into_inner()) = None,
@@ -63,7 +66,7 @@ impl MusicProvider for NcmBridgeProvider {
     }
 
     fn claims(&self) -> &'static str {
-        "cloudmusic"
+        CLAIMS
     }
 
     /// 自带完整曲目 不依赖 SMTC
@@ -81,19 +84,28 @@ impl MusicProvider for NcmBridgeProvider {
             Control::Seek(ms) => {
                 json!({ "type": "control", "action": "seek", "positionMs": ms.max(0) })
             }
-            Control::Next => return Ok(press_thumb(302)),
-            Control::Prev => return Ok(press_thumb(300)),
+            Control::Next => return Ok(!has_session() && press_thumb(302)),
+            Control::Prev => return Ok(!has_session() && press_thumb(300)),
         };
         Ok(self.server.send(frame.to_string()))
     }
 }
 
-/// 编号与窗口类名取自网易云 3.1
-fn press_thumb(id: u16) -> bool {
-    thumb::press("cloudmusic", "icon", id)
+/// 部分账号未开放系统媒体控制
+fn has_session() -> bool {
+    let sessions = SMTC.sessions();
+    sessions
+        .iter()
+        .any(|s| s.source_app_id.to_lowercase().contains(CLAIMS))
 }
 
-fn parse_state_frame(v: &serde_json::Value, now_ms: i64) -> ProviderState {
+/// 编号与窗口类名取自网易云 3.1
+fn press_thumb(id: u16) -> bool {
+    thumb::press("cloudmusic.exe", "icon", id)
+}
+
+/// 没有载入歌曲时为 None
+fn parse_state_frame(v: &serde_json::Value, now_ms: i64) -> Option<ProviderState> {
     let str_of = |k: &str| v.get(k).and_then(|x| x.as_str()).map(str::to_string);
     // JS 侧毫秒常非整数 as_i64 会返回 None
     let num_of = |k: &str| {
@@ -106,22 +118,25 @@ fn parse_state_frame(v: &serde_json::Value, now_ms: i64) -> ProviderState {
         .get("playing")
         .and_then(serde_json::Value::as_bool)
         .unwrap_or(false);
-    ProviderState {
+    let title = str_of("title").unwrap_or_default();
+    let song_id = str_of("songId").filter(|s| !s.is_empty());
+    if title.is_empty() && song_id.is_none() {
+        return None;
+    }
+    Some(ProviderState {
         is_playing: playing,
-        title: str_of("title").unwrap_or_default(),
+        title,
         artist: str_of("artist").unwrap_or_default(),
         album: str_of("album"),
         source_app_id: "cloudmusic.exe".to_string(),
-        song_id: str_of("songId")
-            .filter(|s| !s.is_empty())
-            .map(|id| SongRef::new(Catalog::Netease, id)),
+        song_id: song_id.map(|id| SongRef::new(Catalog::Netease, id)),
         position_ms: num_of("positionMs").unwrap_or(0).max(0),
         anchor_epoch_ms: num_of("anchorEpochMs").unwrap_or(now_ms),
         rate: if playing { 1.0 } else { 0.0 },
         duration_ms: num_of("durationMs").filter(|d| *d > 0),
         seek_supported: true,
         artwork_url: str_of("coverUrl").filter(|s| !s.is_empty()),
-    }
+    })
 }
 
 #[cfg(test)]
@@ -129,7 +144,13 @@ mod tests {
     use super::*;
 
     fn frame(json: &str) -> ProviderState {
-        parse_state_frame(&serde_json::from_str(json).unwrap(), 1_000_000)
+        parse_state_frame(&serde_json::from_str(json).unwrap(), 1_000_000).unwrap()
+    }
+
+    #[test]
+    fn a_player_with_nothing_loaded_has_no_state() {
+        let empty = json!({ "type": "state", "songId": "", "title": "" });
+        assert_eq!(parse_state_frame(&empty, 0), None);
     }
 
     #[test]
@@ -157,7 +178,7 @@ mod tests {
 
     #[test]
     fn missing_fields_fall_back_sanely() {
-        let s = frame(r#"{"type":"state"}"#);
+        let s = frame(r#"{"type":"state","title":"a"}"#);
         assert_eq!(s.position_ms, 0);
         assert_eq!(s.anchor_epoch_ms, 1_000_000);
         assert_eq!(s.duration_ms, None);
@@ -168,7 +189,13 @@ mod tests {
 
     #[test]
     fn rate_mirrors_playing() {
-        assert_eq!(frame(r#"{"type":"state","playing":true}"#).rate, 1.0);
-        assert_eq!(frame(r#"{"type":"state","playing":false}"#).rate, 0.0);
+        assert_eq!(
+            frame(r#"{"type":"state","title":"a","playing":true}"#).rate,
+            1.0
+        );
+        assert_eq!(
+            frame(r#"{"type":"state","title":"a","playing":false}"#).rate,
+            0.0
+        );
     }
 }
