@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -135,8 +135,6 @@ struct Worker {
 }
 
 static WORKER: Mutex<Option<Worker>> = Mutex::new(None);
-/// 换代防旧线程再发弹窗
-static GENERATION: AtomicU64 = AtomicU64::new(0);
 
 fn stop_worker() {
     let mut guard = WORKER.lock().unwrap_or_else(|e| e.into_inner());
@@ -157,15 +155,14 @@ pub fn sync(settings: &AppSettings) {
     match (want, guard.is_some()) {
         (true, false) => {
             let stop = Arc::new(AtomicBool::new(false));
-            let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
             let stop2 = stop.clone();
             let handle = std::thread::Builder::new()
                 .name("wechat-poll".into())
-                .spawn(move || run(stop2, generation));
+                .spawn(move || run(stop2));
             match handle {
                 Ok(h) => {
                     *guard = Some(Worker { stop, handle: h });
-                    eprintln!("[wechat] started (generation {generation})");
+                    eprintln!("[wechat] started");
                 }
                 Err(e) => eprintln!("[wechat] 启动轮询线程失败: {e}"),
             }
@@ -179,7 +176,7 @@ pub fn sync(settings: &AppSettings) {
     }
 }
 
-fn run(stop: Arc<AtomicBool>, generation: u64) {
+fn run(stop: Arc<AtomicBool>) {
     let Some(stored) = load_key() else {
         eprintln!("[wechat] 无密钥，轮询退出");
         return;
@@ -228,7 +225,7 @@ fn run(stop: Arc<AtomicBool>, generation: u64) {
         if stop.load(Ordering::Relaxed) {
             break;
         }
-        poll_once(&key, &stored, &data_dir, &mut st, generation);
+        poll_once(&key, &stored, &data_dir, &mut st, &stop);
     }
 }
 
@@ -237,7 +234,7 @@ fn poll_once(
     stored: &StoredKey,
     data_dir: &Path,
     st: &mut PollState,
-    generation: u64,
+    stop: &AtomicBool,
 ) {
     let mut msgs = vec![];
     if let Err(e) = st.inbox.poll(key, &stored.wxid, &mut msgs) {
@@ -319,7 +316,7 @@ fn poll_once(
     if fg == "weixin" || fg == "wechat" {
         return;
     }
-    if generation == GENERATION.load(Ordering::SeqCst) {
+    if !stop.load(Ordering::SeqCst) {
         event::emit(Event::Notifications(items));
     }
 }
