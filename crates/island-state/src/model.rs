@@ -87,12 +87,20 @@ impl Owner {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Target {
+    App,
+    Link,
+    File,
+    Folder,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Alert {
     Ringing,
     Update(String),
     Offer(Offer),
-    OpenFailed,
+    OpenFailed(Target),
 }
 
 impl Alert {
@@ -101,7 +109,7 @@ impl Alert {
             Self::Ringing => i64::MAX,
             Self::Update(_) => UPDATE_MS,
             Self::Offer(_) => OFFER_MS,
-            Self::OpenFailed => FAILED_MS,
+            Self::OpenFailed(_) => FAILED_MS,
         }
     }
 }
@@ -240,8 +248,19 @@ impl Model {
                 }
                 self.update = update;
             }
-            Event::Failed(Command::Activate { .. }, _) => self.warn(Alert::OpenFailed),
-            Event::Cities(..) | Event::Failed(..) => {}
+            Event::Failed(command, _) => {
+                let target = match command {
+                    Command::Activate { .. } => Some(Target::App),
+                    Command::OpenUrl(url) if url.starts_with("file://") => Some(Target::File),
+                    Command::OpenUrl(_) => Some(Target::Link),
+                    Command::RevealData => Some(Target::Folder),
+                    _ => None,
+                };
+                if let Some(target) = target {
+                    self.warn(Alert::OpenFailed(target));
+                }
+            }
+            Event::Cities(..) => {}
         }
         self.settle(ms, out);
     }
@@ -672,6 +691,21 @@ mod tests {
         m.settle(ms(&later(62_000)), &mut out);
         assert_eq!(m.alert(), None);
         assert!(m.music.playing);
+    }
+
+    #[test]
+    fn anything_that_fails_to_open_is_told() {
+        let url = |url: &str| Command::OpenUrl(url.into());
+        for (command, target) in [
+            (url("https://a.b"), Target::Link),
+            (url("mailto:me@a.b"), Target::Link),
+            (url("file:///C:/a.txt"), Target::File),
+            (Command::RevealData, Target::Folder),
+        ] {
+            let mut m = empty();
+            give(&mut m, Event::Failed(command, String::new()), &start());
+            assert_eq!(m.alert(), Some(&Alert::OpenFailed(target)));
+        }
     }
 
     #[test]

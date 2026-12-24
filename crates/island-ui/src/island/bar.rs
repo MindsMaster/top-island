@@ -178,9 +178,15 @@ impl Island {
                 });
                 (name, offer.text().to_string(), None, Some(open))
             }
-            Alert::OpenFailed => {
-                let text = s::notify_open_failed(lang).to_string();
-                ("warn", text, None, None)
+            Alert::OpenFailed(target) => {
+                use island_state::model::Target;
+                let text = match target {
+                    Target::App => s::notify_open_failed(lang),
+                    Target::Link => s::open_failed_link(lang),
+                    Target::File => s::open_failed_file(lang),
+                    Target::Folder => s::open_failed_folder(lang),
+                };
+                ("warn", text.to_string(), None, None)
             }
         };
         let tail = if first.is_some() { 4.0 } else { 16.0 };

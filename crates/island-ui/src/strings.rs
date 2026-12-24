@@ -121,6 +121,9 @@ strings! {
     messages_off => "通知未开启", "Notifications are off";
     messages_turn_on => "开启", "Turn on";
     notify_open_failed => "无法打开来源应用", "Couldn't open the app";
+    open_failed_link => "无法打开链接", "Couldn't open the link";
+    open_failed_file => "无法打开文件", "Couldn't open the file";
+    open_failed_folder => "无法打开文件夹", "Couldn't open the folder";
     open_settings => "设置", "Settings";
     quit => "退出", "Quit";
     quit_ask => "退出 Top Island？", "Quit Top Island?";

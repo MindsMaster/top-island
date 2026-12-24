@@ -117,7 +117,7 @@ impl Island {
         let owner = store.model.owner(ms);
         let page = match self.live().key {
             Key::Alert => {
-                if matches!(self.alert, Some(Alert::OpenFailed)) {
+                if matches!(self.alert, Some(Alert::OpenFailed(_))) {
                     let store = self.store.clone();
                     store.update(cx, |s, cx| s.act(cx, |model, _, _| model.dismiss()));
                 }
