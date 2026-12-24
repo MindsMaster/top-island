@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::os::windows::io::AsRawHandle;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Mutex, Once};
@@ -58,6 +59,7 @@ static MAIN_PING_SENT_MS: AtomicI64 = AtomicI64::new(0);
 const PROBE_EVERY: Duration = Duration::from_secs(1);
 const MAIN_HUNG_AFTER_MS: i64 = 5_000;
 const DUMP_COOLDOWN: Duration = Duration::from_secs(120);
+const KEEP_SCENES: usize = 5;
 /// 睡眠超时判为系统停顿 含休眠唤醒
 const STALL_AFTER_MS: i64 = 3_000;
 
@@ -149,6 +151,7 @@ fn capture_scene(main_silent_ms: i64, stuck: &[(&'static str, i64)]) {
     if std::fs::create_dir_all(&dir).is_err() {
         return;
     }
+    prune(&dir, KEEP_SCENES - 1);
     let stamp = now_ms() / 1000;
 
     let mut report = String::new();
@@ -181,6 +184,25 @@ fn capture_scene(main_silent_ms: i64, stuck: &[(&'static str, i64)]) {
     }
 }
 
+fn prune(dir: &std::path::Path, keep: usize) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let stamps: BTreeSet<i64> = entries
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().into_string().ok()?;
+            let (stamp, _) = name.strip_prefix("hang-")?.split_once('.')?;
+            stamp.parse().ok()
+        })
+        .collect();
+    for stamp in stamps.iter().rev().skip(keep) {
+        for kind in ["txt", "dmp"] {
+            let _ = std::fs::remove_file(dir.join(format!("hang-{stamp}.{kind}")));
+        }
+    }
+}
+
 /// 含线程栈与线程名
 fn write_minidump(path: &std::path::Path) -> std::io::Result<()> {
     use windows::Win32::Foundation::HANDLE;
@@ -203,5 +225,39 @@ fn write_minidump(path: &std::path::Path) -> std::io::Result<()> {
             None,
         )
         .map_err(|e| std::io::Error::other(e.to_string()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_recent_scenes_are_kept() {
+        let dir = std::env::temp_dir().join(format!("top-island-hang-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for stamp in [99, 100, 101, 102] {
+            std::fs::write(dir.join(format!("hang-{stamp}.txt")), "").unwrap();
+            std::fs::write(dir.join(format!("hang-{stamp}.dmp")), "").unwrap();
+        }
+        std::fs::write(dir.join("notes.txt"), "").unwrap();
+        prune(&dir, 2);
+        let mut left: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        left.sort();
+        assert_eq!(
+            left,
+            [
+                "hang-101.dmp",
+                "hang-101.txt",
+                "hang-102.dmp",
+                "hang-102.txt",
+                "notes.txt"
+            ]
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
