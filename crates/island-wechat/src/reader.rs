@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::ptr::NonNull;
 
@@ -6,10 +6,9 @@ use md5::Digest as _;
 use rusqlite::serialize::OwnedData;
 use rusqlite::{Connection, DatabaseName};
 
-use crate::decrypt::{self, KEY_SIZE};
+use crate::decrypt::{self, KEY_SIZE, SALT_SIZE};
 use crate::error::{Result, WeChatError};
 
-const BATCH_SIZE: i64 = 50;
 const CONTENT_MAX_CHARS: usize = 200;
 
 #[derive(Debug, Clone, Default)]
@@ -137,52 +136,33 @@ fn connection_from_bytes(data: &mut [u8]) -> Result<Connection> {
     Ok(conn)
 }
 
-pub fn open_decrypted(key: &[u8; KEY_SIZE], db_path: &Path) -> Result<Connection> {
+/// salt 随库文件重建而变
+pub(crate) fn open_decrypted(
+    key: &[u8; KEY_SIZE],
+    db_path: &Path,
+) -> Result<(Connection, [u8; SALT_SIZE])> {
     let file = std::fs::read(db_path).map_err(|e| WeChatError::io("读取消息库", e))?;
-    let wal_path = wal_path_of(db_path);
-    let wal = std::fs::read(&wal_path).ok();
-    if wal.is_none() && wal_path.exists() {
-        eprintln!("[wechat] 读取 WAL 失败");
-    }
+    let wal = match std::fs::read(wal_path_of(db_path)) {
+        Ok(wal) => Some(wal),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(WeChatError::io("读取 WAL", e)),
+    };
     let mut plain = decrypt::decrypt_database_with_wal(key, &file, wal.as_deref())
         .ok_or(WeChatError::InvalidKey)?;
-    connection_from_bytes(&mut plain)
+    let salt = std::array::from_fn(|i| file[i]);
+    Ok((connection_from_bytes(&mut plain)?, salt))
 }
 
-fn wal_path_of(db_path: &Path) -> std::path::PathBuf {
+pub(crate) fn wal_path_of(db_path: &Path) -> std::path::PathBuf {
     let mut s = db_path.as_os_str().to_os_string();
     s.push("-wal");
     std::path::PathBuf::from(s)
 }
 
-fn tables_of(conn: &Connection) -> Vec<String> {
-    let mut stmt = match conn.prepare("SELECT name FROM sqlite_master WHERE type='table'") {
-        Ok(s) => s,
-        Err(e) => {
-            eprintln!("[wechat] 读 sqlite_master 失败: {e}");
-            return vec![];
-        }
-    };
-    let rows = stmt.query_map([], |r| r.get::<_, String>(0));
-    match rows {
-        Ok(it) => {
-            let mut out = vec![];
-            for r in it {
-                match r {
-                    Ok(name) => out.push(name),
-                    Err(e) => {
-                        eprintln!("[wechat] 读取表名行失败: {e}");
-                        break;
-                    }
-                }
-            }
-            out
-        }
-        Err(e) => {
-            eprintln!("[wechat] 枚举表名失败: {e}");
-            vec![]
-        }
-    }
+fn tables_of(conn: &Connection) -> rusqlite::Result<Vec<String>> {
+    conn.prepare("SELECT name FROM sqlite_master WHERE type='table'")?
+        .query_map([], |r| r.get(0))?
+        .collect()
 }
 
 fn is_msg_table(name: &str) -> bool {
@@ -268,7 +248,10 @@ fn apply_contact(
 fn load_contacts_from(conn: &Connection) -> Contacts {
     let mut by_username = HashMap::new();
     let mut by_hash = HashMap::new();
-    let tables = tables_of(conn);
+    let tables = tables_of(conn).unwrap_or_else(|e| {
+        eprintln!("[wechat] 枚举表名失败: {e}");
+        vec![]
+    });
     let table = tables
         .iter()
         .find(|n| n.eq_ignore_ascii_case("contact"))
@@ -387,113 +370,108 @@ fn without_table(e: &rusqlite::Error, table: &str) -> String {
     e.to_string().replace(table, "Msg")
 }
 
-/// 首批严格 create_time>水位 轮内同秒靠 local_id 接力
+fn latest_id(conn: &Connection, table: &str) -> rusqlite::Result<i64> {
+    let sql = format!("SELECT IFNULL(MAX(local_id), 0) FROM \"{table}\"");
+    conn.query_row(&sql, [], |r| r.get(0))
+}
+
 fn read_table_messages(
     conn: &Connection,
     table: &str,
-    since_time: i64,
+    cursor: i64,
+    since: i64,
     id2name: &HashMap<i64, String>,
     my_wxid: &str,
     out: &mut Vec<RawMessage>,
-) {
-    let sql_first = format!(
-        "SELECT local_id, local_type, real_sender_id, create_time, message_content \
-         FROM \"{table}\" WHERE create_time > ?1 \
-         ORDER BY create_time ASC, local_id ASC LIMIT {BATCH_SIZE}"
-    );
-    let sql_next = format!(
-        "SELECT local_id, local_type, real_sender_id, create_time, message_content \
-         FROM \"{table}\" \
-         WHERE create_time > ?1 OR (create_time = ?1 AND local_id > ?2) \
-         ORDER BY create_time ASC, local_id ASC LIMIT {BATCH_SIZE}"
-    );
-    let mut cursor_time = since_time;
-    let mut cursor_id: Option<i64> = None;
-    loop {
-        let (sql, params): (&str, Vec<i64>) = match cursor_id {
-            None => (&sql_first, vec![cursor_time]),
-            Some(id) => (&sql_next, vec![cursor_time, id]),
-        };
-        let mut stmt = match conn.prepare(sql) {
-            Ok(s) => s,
-            Err(e) => {
-                eprintln!("[wechat] 准备消息查询失败: {}", without_table(&e, table));
-                return;
-            }
-        };
-        let rows = stmt.query_map(rusqlite::params_from_iter(params), |r| {
-            Ok((
-                r.get::<_, i64>(0)?,
-                r.get::<_, i64>(1)?,
-                r.get::<_, i64>(2)?,
-                r.get::<_, i64>(3)?,
-                rusqlite::types::Value::from(r.get_ref(4)?),
-            ))
-        });
-        let rows = match rows {
-            Ok(r) => r,
-            Err(e) => {
-                eprintln!("[wechat] 读消息失败: {}", without_table(&e, table));
-                return;
-            }
-        };
-        let mut batch = 0i64;
-        for row in rows {
-            let (local_id, local_type, real_sender_id, create_time, content) = match row {
-                Ok(v) => v,
-                Err(e) => {
-                    eprintln!("[wechat] 读消息行失败: {}", without_table(&e, table));
-                    break;
-                }
-            };
-            push_message(
-                out,
-                table,
-                local_id,
-                local_type,
-                create_time,
-                real_sender_id,
-                &content,
-                id2name,
-                my_wxid,
-            );
-            cursor_time = create_time;
-            cursor_id = Some(local_id);
-            batch += 1;
-        }
-        if batch < BATCH_SIZE {
-            return;
-        }
+) -> rusqlite::Result<i64> {
+    let latest = latest_id(conn, table)?;
+    if latest <= cursor {
+        return Ok(latest);
     }
+    let mut stmt = conn.prepare(&format!(
+        "SELECT local_id, local_type, real_sender_id, create_time, message_content \
+         FROM \"{table}\" WHERE local_id > ?1 AND create_time >= ?2 ORDER BY local_id"
+    ))?;
+    let rows = stmt.query_map([cursor, since], |r| {
+        Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, i64>(1)?,
+            r.get::<_, i64>(2)?,
+            r.get::<_, i64>(3)?,
+            rusqlite::types::Value::from(r.get_ref(4)?),
+        ))
+    })?;
+    for row in rows {
+        let (local_id, local_type, real_sender_id, create_time, content) = match row {
+            Ok(v) => v,
+            Err(e @ rusqlite::Error::SqliteFailure(..)) => return Err(e),
+            Err(e) => {
+                eprintln!("[wechat] 读消息行失败: {}", without_table(&e, table));
+                continue;
+            }
+        };
+        push_message(
+            out,
+            table,
+            local_id,
+            local_type,
+            create_time,
+            real_sender_id,
+            &content,
+            id2name,
+            my_wxid,
+        );
+    }
+    Ok(latest)
 }
 
-fn read_messages_from(conn: &Connection, since_time: i64, my_wxid: &str) -> Vec<RawMessage> {
+fn msg_tables(conn: &Connection) -> Result<HashSet<String>> {
+    let tables = tables_of(conn).map_err(|e| WeChatError::sqlite("枚举表名", e))?;
+    Ok(tables.into_iter().filter(|n| is_msg_table(n)).collect())
+}
+
+/// 读不出的表留待按新表处理
+pub(crate) fn latest_ids(conn: &Connection) -> Result<HashMap<String, i64>> {
+    Ok(msg_tables(conn)?
+        .into_iter()
+        .filter_map(|table| {
+            let id = latest_id(conn, &table).ok()?;
+            Some((table, id))
+        })
+        .collect())
+}
+
+/// 出错时 out 与 cursors 仍含读成功的表
+pub(crate) fn read_new_messages(
+    conn: &Connection,
+    cursors: &mut HashMap<String, i64>,
+    since: i64,
+    my_wxid: &str,
+    out: &mut Vec<RawMessage>,
+) -> Result<()> {
+    let tables = msg_tables(conn)?;
+    cursors.retain(|table, _| tables.contains(table));
     let id2name = load_name2id(conn);
-    let mut result = vec![];
-    for table in tables_of(conn).into_iter().filter(|n| is_msg_table(n)) {
-        read_table_messages(conn, &table, since_time, &id2name, my_wxid, &mut result);
+    let mut result = Ok(());
+    for table in tables {
+        let cursor = cursors.get(&table).copied().unwrap_or(0);
+        let read = out.len();
+        match read_table_messages(conn, &table, cursor, since, &id2name, my_wxid, out) {
+            Ok(latest) => {
+                cursors.insert(table, latest);
+            }
+            Err(e) => {
+                out.truncate(read);
+                result = Err(WeChatError::api("读消息表", without_table(&e, &table)));
+            }
+        }
     }
-    result.sort_by(|a, b| {
-        a.create_time
-            .cmp(&b.create_time)
-            .then(a.local_id.cmp(&b.local_id))
-    });
     result
 }
 
 pub fn load_contacts(key: &[u8; KEY_SIZE], contact_db: &Path) -> Result<Contacts> {
-    let conn = open_decrypted(key, contact_db)?;
+    let (conn, _) = open_decrypted(key, contact_db)?;
     Ok(load_contacts_from(&conn))
-}
-
-pub fn read_new_messages(
-    key: &[u8; KEY_SIZE],
-    message_db: &Path,
-    since_time: i64,
-    my_wxid: &str,
-) -> Result<Vec<RawMessage>> {
-    let conn = open_decrypted(key, message_db)?;
-    Ok(read_messages_from(&conn, since_time, my_wxid))
 }
 
 #[cfg(test)]
@@ -502,6 +480,16 @@ mod tests {
 
     fn memory_conn() -> Connection {
         Connection::open_in_memory().expect("内存库必须能打开")
+    }
+
+    fn read(
+        conn: &Connection,
+        cursors: &mut HashMap<String, i64>,
+        my_wxid: &str,
+    ) -> Vec<RawMessage> {
+        let mut out = vec![];
+        read_new_messages(conn, cursors, 0, my_wxid, &mut out).unwrap();
+        out
     }
 
     fn make_msg_table(conn: &Connection, table: &str) {
@@ -543,7 +531,7 @@ mod tests {
     }
 
     #[test]
-    fn burst_of_more_than_one_batch_is_fully_drained() {
+    fn burst_is_fully_drained_in_order() {
         let conn = memory_conn();
         conn.execute("CREATE TABLE Name2Id (user_name TEXT)", [])
             .unwrap();
@@ -554,46 +542,63 @@ mod tests {
             insert_msg(&conn, &table, i, 1000 + i, 7, &format!("msg {i}"));
         }
 
-        let msgs = read_messages_from(&conn, 1000, "wxid_me");
+        let msgs = read(&conn, &mut HashMap::new(), "wxid_me");
         assert_eq!(msgs.len(), 120);
         assert_eq!(msgs[0].content, "msg 1");
         assert_eq!(msgs[119].content, "msg 120");
     }
 
     #[test]
-    fn same_second_messages_paginate_by_local_id_cursor() {
+    fn cursor_excludes_already_reported_messages() {
         let conn = memory_conn();
-        conn.execute("CREATE TABLE Name2Id (user_name TEXT)", [])
-            .unwrap();
-        insert_name2id(&conn, 7, "wxid_friend");
-        let table = format!("Msg_{}", md5_hex("wxid_friend"));
-        make_msg_table(&conn, &table);
-        for i in 1..=70i64 {
-            insert_msg(&conn, &table, i, 5000, 7, &format!("m{i}"));
-        }
-
-        let msgs = read_messages_from(&conn, 4999, "wxid_me");
-        assert_eq!(msgs.len(), 70);
-        let ids: Vec<i64> = msgs.iter().map(|m| m.local_id).collect();
-        let mut dedup = ids.clone();
-        dedup.dedup();
-        assert_eq!(ids, dedup);
-    }
-
-    #[test]
-    fn since_time_excludes_already_reported_messages() {
-        let conn = memory_conn();
-        conn.execute("CREATE TABLE Name2Id (user_name TEXT)", [])
-            .unwrap();
-        insert_name2id(&conn, 7, "wxid_friend");
         let table = format!("Msg_{}", md5_hex("wxid_friend"));
         make_msg_table(&conn, &table);
         insert_msg(&conn, &table, 1, 1000, 7, "old");
-        insert_msg(&conn, &table, 2, 2000, 7, "new");
+        let mut cursors = latest_ids(&conn).unwrap();
+        insert_msg(&conn, &table, 2, 1000, 7, "new");
 
-        let msgs = read_messages_from(&conn, 1000, "wxid_me");
+        let msgs = read(&conn, &mut cursors, "wxid_me");
         assert_eq!(msgs.len(), 1);
         assert_eq!(msgs[0].content, "new");
+        assert!(read(&conn, &mut cursors, "wxid_me").is_empty());
+    }
+
+    #[test]
+    fn broken_table_does_not_hold_back_the_others() {
+        let conn = memory_conn();
+        let table = format!("Msg_{}", md5_hex("wxid_friend"));
+        make_msg_table(&conn, &table);
+        insert_msg(&conn, &table, 1, 1000, 7, "hi");
+        let broken = format!("Msg_{}", md5_hex("wxid_broken"));
+        conn.execute(
+            &format!("CREATE TABLE \"{broken}\" (local_id INTEGER PRIMARY KEY)"),
+            [],
+        )
+        .unwrap();
+        conn.execute(&format!("INSERT INTO \"{broken}\" VALUES (1)"), [])
+            .unwrap();
+
+        let (mut cursors, mut out) = (HashMap::new(), vec![]);
+        assert!(read_new_messages(&conn, &mut cursors, 0, "wxid_me", &mut out).is_err());
+        assert_eq!(out.len(), 1);
+        assert_eq!(cursors, HashMap::from([(table, 1)]));
+    }
+
+    #[test]
+    fn unreadable_row_does_not_block_the_table() {
+        let conn = memory_conn();
+        let table = format!("Msg_{}", md5_hex("wxid_friend"));
+        make_msg_table(&conn, &table);
+        conn.execute(
+            &format!("INSERT INTO \"{table}\" VALUES (1, 'x', 7, 1000, 'bad')"),
+            [],
+        )
+        .unwrap();
+        insert_msg(&conn, &table, 2, 1000, 7, "good");
+
+        let msgs = read(&conn, &mut HashMap::new(), "wxid_me");
+        assert_eq!(msgs.len(), 1);
+        assert_eq!(msgs[0].content, "good");
     }
 
     #[test]
@@ -608,7 +613,7 @@ mod tests {
         insert_msg(&conn, &table, 1, 1000, 7, "我自己发的");
         insert_msg(&conn, &table, 2, 1001, 8, "对方发的");
 
-        let msgs = read_messages_from(&conn, 0, "wxid_me");
+        let msgs = read(&conn, &mut HashMap::new(), "wxid_me");
         assert_eq!(msgs.len(), 1);
         assert_eq!(msgs[0].sender_username, "wxid_friend");
     }
@@ -799,8 +804,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
 
         let conn = connection_from_bytes(&mut bytes).expect("deserialize 必须成功");
-        let tables = tables_of(&conn);
-        assert!(tables.iter().any(|t| t == "Name2Id"));
+        assert_eq!(tables_of(&conn).unwrap(), ["Name2Id"]);
         assert_eq!(
             load_name2id(&conn).get(&1).map(|s| s.as_str()),
             Some("wxid_x")

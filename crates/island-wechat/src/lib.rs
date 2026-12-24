@@ -11,6 +11,7 @@ pub mod discover;
 pub mod dpapi;
 pub mod error;
 pub mod foreground;
+pub mod inbox;
 pub mod key;
 pub mod reader;
 pub mod watch;
@@ -18,10 +19,9 @@ pub mod watch;
 pub use discover::{discover_account, Account};
 pub use error::{Result, WeChatError};
 pub use foreground::foreground_process_stem;
+pub use inbox::Inbox;
 pub use key::{recover_key, RecoveredKey};
-pub use reader::{
-    body_for, load_contacts, placeholder_for, read_new_messages, ContactInfo, Contacts, RawMessage,
-};
+pub use reader::{body_for, load_contacts, placeholder_for, ContactInfo, Contacts, RawMessage};
 pub use zeroize::Zeroizing;
 
 pub fn key_to_hex(key: &[u8; decrypt::KEY_SIZE]) -> Zeroizing<String> {

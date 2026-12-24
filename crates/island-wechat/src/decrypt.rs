@@ -228,9 +228,30 @@ pub(crate) mod fixture {
         page_num: u32,
         plain: &[u8],
     ) -> Vec<u8> {
-        assert_eq!(plain.len(), PAGE_SIZE);
         let enc_key = pbkdf2_hmac_array::<Sha512, KEY_SIZE>(passphrase, salt, KDF_ROUNDS);
-        let mac_key = pbkdf2_hmac_array::<Sha512, KEY_SIZE>(&enc_key, &mac_salt_of(salt), 2);
+        encrypt_page_raw(&enc_key, salt, page_num, plain)
+    }
+
+    pub(crate) fn encrypt_database(
+        enc_key: &[u8; KEY_SIZE],
+        salt: &[u8; SALT_SIZE],
+        plain: &[u8],
+    ) -> Vec<u8> {
+        plain
+            .chunks(PAGE_SIZE)
+            .zip(1..)
+            .flat_map(|(page, page_num)| encrypt_page_raw(enc_key, salt, page_num, page))
+            .collect()
+    }
+
+    fn encrypt_page_raw(
+        enc_key: &[u8; KEY_SIZE],
+        salt: &[u8; SALT_SIZE],
+        page_num: u32,
+        plain: &[u8],
+    ) -> Vec<u8> {
+        assert_eq!(plain.len(), PAGE_SIZE);
+        let mac_key = pbkdf2_hmac_array::<Sha512, KEY_SIZE>(enc_key, &mac_salt_of(salt), 2);
 
         let mut page = vec![0u8; PAGE_SIZE];
         if page_num == 1 {
@@ -240,7 +261,7 @@ pub(crate) mod fixture {
         let body = &plain[offset..PAGE_SIZE - RESERVE];
         let mut body_buf = body.to_vec();
         let body_len = body_buf.len();
-        let enc = Aes256CbcEnc::new(&enc_key.into(), &[0x5au8; IV_SIZE].into())
+        let enc = Aes256CbcEnc::new(enc_key.into(), &[0x5au8; IV_SIZE].into())
             .encrypt_padded_mut::<NoPadding>(&mut body_buf, body_len)
             .expect("明文区间长度恒为 AES 块的整数倍");
         page[offset..offset + enc.len()].copy_from_slice(enc);

@@ -1,12 +1,12 @@
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use island_core::{AppSettings, NotificationItem};
-use island_wechat::Zeroizing;
+use island_wechat::inbox::file_mtime_ms;
+use island_wechat::{Inbox, Zeroizing};
 use serde::{Deserialize, Serialize};
 
 use crate::clock::now_ms;
@@ -101,51 +101,8 @@ fn now_unix() -> i64 {
     now_ms() / 1000
 }
 
-fn stat_mtime_ms(f: &Path) -> u64 {
-    std::fs::metadata(f)
-        .and_then(|m| m.modified())
-        .ok()
-        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
-}
-
-/// 新消息先进 -wal
-fn file_mtime_ms(f: &Path) -> u64 {
-    let mut wal = f.as_os_str().to_os_string();
-    wal.push("-wal");
-    stat_mtime_ms(f).max(stat_mtime_ms(Path::new(&wal)))
-}
-
-fn message_db_files(data_dir: &Path) -> Vec<PathBuf> {
-    let dir = data_dir.join("message");
-    let Ok(entries) = std::fs::read_dir(&dir) else {
-        return vec![];
-    };
-    entries
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| {
-            p.file_name()
-                .map(|n| island_wechat::discover::is_message_db_name(&n.to_string_lossy()))
-                .unwrap_or(false)
-        })
-        .collect()
-}
-
-fn newest_message_mtime(data_dir: &Path) -> u64 {
-    message_db_files(data_dir)
-        .iter()
-        .map(|f| file_mtime_ms(f))
-        .max()
-        .unwrap_or(0)
-}
-
 struct PollState {
-    /// unix 秒
-    watermark: i64,
-    last_mtime_ms: u64,
-    file_mtimes: HashMap<PathBuf, u64>,
+    inbox: Inbox,
     contacts: island_wechat::Contacts,
     contact_loaded_for: String,
     contact_db_mtime: u64,
@@ -153,11 +110,9 @@ struct PollState {
 }
 
 impl PollState {
-    fn new() -> Self {
+    fn new(data_dir: &Path) -> Self {
         Self {
-            watermark: 0,
-            last_mtime_ms: 0,
-            file_mtimes: HashMap::new(),
+            inbox: Inbox::new(data_dir, now_unix()),
             contacts: Default::default(),
             contact_loaded_for: String::new(),
             contact_db_mtime: 0,
@@ -235,11 +190,12 @@ fn run(stop: Arc<AtomicBool>, generation: u64) {
     };
 
     let data_dir = PathBuf::from(&stored.data_dir);
+    let mut st = PollState::new(&data_dir);
     let acct = island_wechat::discover_account();
     eprintln!(
         "[wechat] account={} dbFiles={}",
         acct.is_some(),
-        message_db_files(&data_dir).len()
+        st.inbox.db_count()
     );
 
     // tx 保活防断连
@@ -263,7 +219,6 @@ fn run(stop: Arc<AtomicBool>, generation: u64) {
         }
     }
 
-    let mut st = PollState::new();
     while !stop.load(Ordering::Relaxed) {
         match rx.recv_timeout(POLL_INTERVAL) {
             Ok(()) => while rx.recv_timeout(WATCH_DEBOUNCE).is_ok() {},
@@ -284,24 +239,11 @@ fn poll_once(
     st: &mut PollState,
     generation: u64,
 ) {
-    let mtime = newest_message_mtime(data_dir);
-    if mtime <= st.last_mtime_ms && st.watermark > 0 {
-        return;
+    let mut msgs = vec![];
+    if let Err(e) = st.inbox.poll(key, &stored.wxid, &mut msgs) {
+        st.log_err("readNewMessages", &e);
     }
-    st.last_mtime_ms = mtime;
-
-    let files = message_db_files(data_dir);
-
-    if st.watermark == 0 {
-        st.watermark = now_unix();
-        for f in &files {
-            st.file_mtimes.insert(f.clone(), file_mtime_ms(f));
-        }
-        eprintln!(
-            "[wechat] baseline watermark={} dbFiles={}",
-            st.watermark,
-            files.len()
-        );
+    if msgs.is_empty() {
         return;
     }
 
@@ -320,74 +262,53 @@ fn poll_once(
     }
 
     let mut items: Vec<NotificationItem> = vec![];
-    let mut max_time = st.watermark;
-    for f in &files {
-        // 只解有写入的库
-        let mt = file_mtime_ms(f);
-        if mt <= st.file_mtimes.get(f).copied().unwrap_or(0) {
+    for m in msgs {
+        // 表名 Msg_+md5
+        let conv = st.contacts.by_hash.get(&m.table[4..].to_lowercase());
+        if conv.map(|c| c.muted).unwrap_or(false) {
             continue;
         }
-        st.file_mtimes.insert(f.clone(), mt);
-        let msgs = match island_wechat::read_new_messages(key, f, st.watermark, &stored.wxid) {
-            Ok(m) => m,
-            Err(e) => {
-                st.log_err("readNewMessages", &e);
-                continue;
-            }
-        };
-        for m in msgs {
-            if m.create_time > max_time {
-                max_time = m.create_time;
-            }
-            // 表名 Msg_+md5
-            let conv = st.contacts.by_hash.get(&m.table[4..].to_lowercase());
-            if conv.map(|c| c.muted).unwrap_or(false) {
-                continue;
-            }
-            let sender = st
-                .contacts
-                .by_username
-                .get(&m.sender_username)
-                .map(|c| c.name.clone())
-                .filter(|n| !n.is_empty())
-                .unwrap_or_else(|| {
-                    if m.sender_username.is_empty() {
-                        "微信".into()
-                    } else {
-                        m.sender_username.clone()
-                    }
-                });
-            let is_group = conv.map(|c| c.is_group).unwrap_or(false);
-            let title = if is_group {
-                conv.map(|c| c.name.clone())
-                    .filter(|n| !n.is_empty())
-                    .unwrap_or_else(|| "群聊".into())
-            } else {
-                conv.map(|c| c.name.clone())
-                    .filter(|n| !n.is_empty())
-                    .unwrap_or_else(|| sender.clone())
-            };
-            let body = if is_group {
-                format!("{sender}: {}", m.content)
-            } else {
-                m.content.clone()
-            };
-            items.push(NotificationItem {
-                id: m.local_id,
-                aumid: "wechat".into(),
-                app: "微信".into(),
-                icon: String::new(),
-                image: conv.map(|c| c.avatar.clone()).unwrap_or_default(),
-                title,
-                body,
-                launch: String::new(),
-                atype: String::new(),
-                arrival: m.create_time * 1000,
+        let sender = st
+            .contacts
+            .by_username
+            .get(&m.sender_username)
+            .map(|c| c.name.clone())
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| {
+                if m.sender_username.is_empty() {
+                    "微信".into()
+                } else {
+                    m.sender_username.clone()
+                }
             });
-        }
+        let is_group = conv.map(|c| c.is_group).unwrap_or(false);
+        let title = if is_group {
+            conv.map(|c| c.name.clone())
+                .filter(|n| !n.is_empty())
+                .unwrap_or_else(|| "群聊".into())
+        } else {
+            conv.map(|c| c.name.clone())
+                .filter(|n| !n.is_empty())
+                .unwrap_or_else(|| sender.clone())
+        };
+        let body = if is_group {
+            format!("{sender}: {}", m.content)
+        } else {
+            m.content.clone()
+        };
+        items.push(NotificationItem {
+            id: m.local_id,
+            aumid: "wechat".into(),
+            app: "微信".into(),
+            icon: String::new(),
+            image: conv.map(|c| c.avatar.clone()).unwrap_or_default(),
+            title,
+            body,
+            launch: String::new(),
+            atype: String::new(),
+            arrival: m.create_time * 1000,
+        });
     }
-    // 各表已读空 水位可推
-    st.watermark = max_time;
     if items.is_empty() {
         return;
     }
