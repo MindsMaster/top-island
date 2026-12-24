@@ -1,8 +1,6 @@
-use std::time::Duration;
-
 use gpui::prelude::*;
 use gpui::{
-    canvas, div, px, Context, Div, Entity, FocusHandle, Focusable, FontWeight, KeyDownEvent,
+    canvas, div, px, App, Context, Div, Entity, FocusHandle, Focusable, FontWeight, KeyDownEvent,
     SharedString, Window,
 };
 use island_state::tasks::Month;
@@ -12,10 +10,9 @@ use jiff::ToSpan;
 use super::grid::{self, sub, View, WIDTH};
 use super::row;
 use crate::look::{icon, Lang, Look};
+use crate::pages::tasks::mark_later;
 use crate::widgets::{field, InputEvent, List, Scroll, Swap, Tabs, Tap, TextInput, TimeInput};
 use crate::{strings as s, Store};
-
-const TICK: Duration = Duration::from_millis(160);
 
 pub struct Panel {
     pub(super) store: Entity<Store>,
@@ -73,22 +70,17 @@ impl Panel {
         self.turn(|month| month.pick(date), cx);
     }
 
-    pub(super) fn tick(&mut self, id: SharedString, cx: &mut Context<Self>) {
+    pub(super) fn tick(&mut self, id: SharedString, done: bool, cx: &mut Context<Self>) {
         if self.ticked.contains(&id) {
             return;
         }
         self.ticked.push(id.clone());
         cx.notify();
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(TICK).await;
-            let _ = this.update(cx, |this, cx| {
-                this.ticked.retain(|x| *x != id);
-                this.store.update(cx, |store, cx| {
-                    store.act(cx, |model, _, out| model.tasks.toggle(&id, out));
-                });
-            });
-        })
-        .detach();
+        let (me, gone) = (cx.weak_entity(), id.clone());
+        let clear = move |cx: &mut App| {
+            let _ = me.update(cx, |this, _| this.ticked.retain(|x| *x != gone));
+        };
+        mark_later(&self.store, &id, done, clear, cx);
     }
 
     pub(super) fn remove(&mut self, id: &str, cx: &mut Context<Self>) {

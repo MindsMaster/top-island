@@ -50,6 +50,13 @@ fn last(s: &mut Stage) -> Value {
     list.as_array().unwrap().last().unwrap().clone()
 }
 
+fn done(s: &mut Stage, id: &str) -> bool {
+    s.data(|store, _| {
+        let mut list = store.model.tasks.list.iter();
+        list.any(|task| task.id == id && task.done)
+    })
+}
+
 fn overnight(s: &mut Stage) {
     s.cx.background_executor()
         .advance_clock(Duration::from_secs(3 * 3600));
@@ -212,6 +219,25 @@ fn clicking_twice_quickly_ticks_once() {
     );
     press(&mut s, "t0-tick");
     assert_eq!(stored(&mut s).unwrap()[0]["done"], false);
+}
+
+#[test]
+fn tick_lands_even_if_the_panel_closes() {
+    let mut s = opened(sample::few);
+    tap(&mut s, "t0");
+    s.keys("escape");
+    s.settle();
+    assert!(done(&mut s, "t0"));
+}
+
+#[test]
+fn tick_does_not_undo_what_an_agent_did_meanwhile() {
+    let mut s = opened(sample::few);
+    tap(&mut s, "t0");
+    s.run(32);
+    s.data(|store, cx| store.act(cx, |model, _, out| model.tasks.mark("t0", true, out)));
+    s.settle();
+    assert!(done(&mut s, "t0"));
 }
 
 #[test]

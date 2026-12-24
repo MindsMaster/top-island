@@ -16,7 +16,7 @@ pub use panel::Panel;
 const TICK: Duration = Duration::from_millis(160);
 
 /// 页面关掉也照样提交
-fn mark_later(
+pub(super) fn mark_later(
     store: &Entity<Store>,
     id: &str,
     done: bool,

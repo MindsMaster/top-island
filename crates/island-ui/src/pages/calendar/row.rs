@@ -25,8 +25,8 @@ pub fn draw(panel: &Entity<Panel>, task: &Task, ticked: bool, cx: &App) -> Tap {
         s::task_complete(lang)
     };
     let tick = {
-        let (panel, id) = (panel.clone(), id.clone());
-        move |cx: &mut App| panel.update(cx, |panel, cx| panel.tick(id.clone(), cx))
+        let (panel, id, to) = (panel.clone(), id.clone(), !task.done);
+        move |cx: &mut App| panel.update(cx, |panel, cx| panel.tick(id.clone(), to, cx))
     };
     let (press, panel) = (tick.clone(), panel.clone());
     let by = task.source == Source::Ai && !done;
