@@ -37,6 +37,14 @@ struct Pending {
     bytes: Vec<u8>,
 }
 
+enum Outcome {
+    Latest,
+    Ready(String),
+    Failed(AppError),
+    /// 包已下载 验签不过
+    Rejected(AppError),
+}
+
 #[derive(Deserialize)]
 struct Feed {
     version: String,
@@ -106,8 +114,8 @@ fn find() -> AppResult<Option<(String, Package)>> {
     newer(&feed, VERSION)
 }
 
-fn download(version: &str, package: &Package) -> AppResult<Vec<u8>> {
-    let bytes = agent(DOWNLOAD_TIMEOUT)
+fn download(package: &Package) -> AppResult<Vec<u8>> {
+    agent(DOWNLOAD_TIMEOUT)
         .get(&package.url)
         .call()
         .and_then(|mut r| {
@@ -116,9 +124,18 @@ fn download(version: &str, package: &Package) -> AppResult<Vec<u8>> {
                 .limit(PACKAGE_LIMIT)
                 .read_to_vec()
         })
-        .map_err(|e| AppError::new(format!("error.network: 下载更新: {e}")))?;
-    verify(&bytes, &package.signature, PUBKEY, version)?;
-    Ok(bytes)
+        .map_err(|e| AppError::new(format!("error.network: 下载更新: {e}")))
+}
+
+fn accept(version: String, signature: &str, pubkey: &str, bytes: Vec<u8>) -> Outcome {
+    if let Err(e) = verify(&bytes, signature, pubkey, &version) {
+        return Outcome::Rejected(e);
+    }
+    *pending() = Some(Pending {
+        version: version.clone(),
+        bytes,
+    });
+    Outcome::Ready(version)
 }
 
 fn today() -> String {
@@ -126,22 +143,16 @@ fn today() -> String {
     format!("{:04}-{:02}-{:02}", t.wYear, t.wMonth, t.wDay)
 }
 
-fn run() -> Update {
+fn run() -> Outcome {
     let (version, package) = match find() {
         Ok(Some(found)) => found,
-        Ok(None) => return Update::Latest,
-        Err(e) => return Update::Failed(e.to_string()),
+        Ok(None) => return Outcome::Latest,
+        Err(e) => return Outcome::Failed(e),
     };
     event::emit(Event::Update(Update::Downloading(version.clone())));
-    match download(&version, &package) {
-        Ok(bytes) => {
-            *pending() = Some(Pending {
-                version: version.clone(),
-                bytes,
-            });
-            Update::Ready(version)
-        }
-        Err(e) => Update::Failed(e.to_string()),
+    match download(&package) {
+        Ok(bytes) => accept(version, &package.signature, PUBKEY, bytes),
+        Err(e) => Outcome::Failed(e),
     }
 }
 
@@ -165,11 +176,21 @@ pub fn check(force: bool) {
     finish(run(), today);
 }
 
-fn finish(result: Update, today: serde_json::Value) {
-    if !matches!(result, Update::Failed(_)) {
-        let _ = persist::set(LAST_CHECK_KEY, today);
+fn finish(outcome: Outcome, today: serde_json::Value) {
+    let day = match outcome {
+        Outcome::Failed(_) => None,
+        // 重启后须能再次提示
+        Outcome::Ready(_) => Some(serde_json::Value::Null),
+        Outcome::Latest | Outcome::Rejected(_) => Some(today),
+    };
+    if let Some(day) = day {
+        let _ = persist::set(LAST_CHECK_KEY, day);
     }
-    event::emit(Event::Update(result));
+    event::emit(Event::Update(match outcome {
+        Outcome::Latest => Update::Latest,
+        Outcome::Ready(version) => Update::Ready(version),
+        Outcome::Failed(e) | Outcome::Rejected(e) => Update::Failed(e.to_string()),
+    }));
 }
 
 /// 成功后须立刻退出 安装器会强杀
@@ -268,15 +289,33 @@ mod tests {
     }
 
     #[test]
-    fn failed_check_does_not_count_for_the_day() {
+    fn only_a_settled_check_counts_for_the_day() {
         let data = std::env::temp_dir().join(format!("top-island-update-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&data);
         std::env::set_var("APPDATA", &data);
         let day = serde_json::Value::from("2026-01-01");
-        finish(Update::Failed("error.network".into()), day.clone());
-        assert_eq!(persist::get(LAST_CHECK_KEY), None);
-        finish(Update::Latest, day.clone());
-        assert_eq!(persist::get(LAST_CHECK_KEY), Some(day));
+        let counted = || persist::get(LAST_CHECK_KEY).as_ref() == Some(&day);
+        let (pair, public) = pair();
+        let signature = sign(&pair, "version:0.1.0");
+        let take = |bytes: &[u8]| accept("0.1.0".into(), &signature, &public, bytes.to_vec());
+
+        finish(Outcome::Failed("error.network".into()), day.clone());
+        assert!(!counted());
+        finish(take(DATA), day.clone());
+        assert!(pending().take().is_some());
+        assert!(!counted());
+
+        finish(take(b"installes"), day.clone());
+        assert!(pending().is_none());
+        assert!(counted());
+        finish(Outcome::Failed("error.network".into()), day.clone());
+        assert!(counted());
+
+        finish(take(DATA), day.clone());
+        assert!(pending().take().is_some());
+        assert!(!counted());
+        finish(Outcome::Latest, day.clone());
+        assert!(counted());
         std::fs::remove_dir_all(&data).unwrap();
     }
 
