@@ -579,7 +579,8 @@ impl Render for TextInput {
                     let caret = f32::from(line.x_for_index(this.head()));
                     this.scroll = if focused {
                         this.scroll
-                            .clamp(caret + CARET - view, caret)
+                            .max(caret + CARET - view)
+                            .min(caret)
                             .clamp(0.0, (width + CARET - view).max(0.0))
                     } else {
                         0.0

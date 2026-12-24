@@ -496,6 +496,32 @@ fn stepper_types_steps_and_clamps() {
     assert_eq!(size(&mut r), 140);
 }
 
+fn sizer() -> Rig<Panel> {
+    let mut r = panel(|p, cx| {
+        div().child(
+            Stepper::new("size", p.size, 50..=150)
+                .step(5)
+                .on_change(cx.listener(|p, size, _, cx| {
+                    p.size = *size;
+                    cx.notify();
+                })),
+        )
+    });
+    let value = r.center("size-plus") - point(px(42.0), px(0.0));
+    r.click(value);
+    r
+}
+
+#[test]
+fn emptying_the_number_puts_the_old_one_back() {
+    let mut r = sizer();
+    r.keys("ctrl-a backspace");
+    r.run(32);
+    r.keys("enter");
+    r.run(32);
+    assert_eq!(r.change(|p, _, _| p.size), 100);
+}
+
 #[test]
 fn time_jumps_to_minutes_when_hours_are_done() {
     let mut r = panel(|p, cx| {
