@@ -1,6 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 #[cfg(windows)]
+#[macro_use(eprintln)]
+extern crate island_windows;
+
+#[cfg(windows)]
 mod logfile;
 #[cfg(windows)]
 mod panel;

@@ -1,3 +1,6 @@
+#[macro_use(eprintln)]
+extern crate island_windows;
+
 use island_core::AppSettings;
 
 pub mod agents;
