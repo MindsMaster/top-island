@@ -6,7 +6,8 @@ use windows::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
 };
 use windows::Win32::Graphics::Gdi::{
-    EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO, MONITORINFOEXW,
+    EnumDisplayMonitors, GetMonitorInfoW, MonitorFromWindow, HDC, HMONITOR, MONITORINFO,
+    MONITORINFOEXW, MONITOR_DEFAULTTONEAREST,
 };
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
@@ -190,17 +191,49 @@ pub fn place_panel(hwnd: isize, display: &Display, panel: Panel, top: f32) -> Re
     fit_panel(hwnd, panel)
 }
 
-/// 左上角不动 不可在 GPUI 借用期间调用
+/// 只收回这次长出屏幕的部分
+fn pull_in(old: RECT, new: RECT, screen: RECT) -> RECT {
+    let shift = |old_end: i32, new: (i32, i32), screen: (i32, i32)| {
+        let grown = (new.1 - old_end).max(0);
+        let over = (new.1 - screen.1).clamp(0, grown);
+        over.min((new.0 - screen.0).max(0))
+    };
+    let x = shift(
+        old.right,
+        (new.left, new.right),
+        (screen.left, screen.right),
+    );
+    let y = shift(
+        old.bottom,
+        (new.top, new.bottom),
+        (screen.top, screen.bottom),
+    );
+    RECT {
+        left: new.left - x,
+        top: new.top - y,
+        right: new.right - x,
+        bottom: new.bottom - y,
+    }
+}
+
+/// 不可在 GPUI 借用期间调用
 pub fn fit_panel(hwnd: isize, panel: Panel) -> Result<()> {
     let hwnd = HWND(hwnd as *mut _);
     PANEL.set(panel);
-    let mut rect = RECT::default();
+    let mut old = RECT::default();
+    let mut info = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
     let dpi = unsafe {
-        GetWindowRect(hwnd, &mut rect)?;
+        GetWindowRect(hwnd, &mut old)?;
+        let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        GetMonitorInfoW(monitor, &mut info).ok()?;
         GetDpiForWindow(hwnd)
     };
+    let rect = pull_in(old, panel.fit(dpi, old).1, info.rcMonitor);
     // 岛重摆后会盖住设置窗
-    set_frame(hwnd, panel.fit(dpi, rect).1)?;
+    set_frame(hwnd, rect)?;
     set_dpi(hwnd, dpi, rect);
     Ok(())
 }
@@ -327,5 +360,47 @@ mod tests {
         let suggested = at(-900, 40, 899, 1241);
         assert_eq!(panel.fit(192, suggested), (240, at(-900, 40, 900, 1240)));
         assert_eq!(panel.fit(96, suggested), (120, at(-900, 40, 0, 640)));
+    }
+
+    #[test]
+    fn growing_panel_stays_on_its_screen() {
+        let at = |left, top, right, bottom| RECT {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        let screen = at(-1920, 0, 0, 1080);
+        let middle = at(-1300, 100, -700, 500);
+        assert_eq!(
+            pull_in(middle, at(-1300, 100, -500, 600), screen),
+            at(-1300, 100, -500, 600)
+        );
+        let corner = at(-600, 680, 0, 1080);
+        assert_eq!(
+            pull_in(corner, at(-600, 680, 200, 1200), screen),
+            at(-800, 560, 0, 1080)
+        );
+        assert_eq!(
+            pull_in(corner, at(-600, 680, 2400, 2180), screen),
+            at(-1920, 0, 1080, 1500)
+        );
+    }
+
+    #[test]
+    fn panel_dragged_past_the_edge_is_left_there() {
+        let at = |left, right| RECT {
+            left,
+            top: 0,
+            right,
+            bottom: 100,
+        };
+        let screen = at(0, 1920);
+        let out = at(1800, 2400);
+        assert_eq!(pull_in(out, out, screen), out);
+        assert_eq!(pull_in(out, at(1800, 2200), screen), at(1800, 2200));
+        assert_eq!(pull_in(out, at(1800, 2500), screen), at(1700, 2400));
+        let left = at(-300, 300);
+        assert_eq!(pull_in(left, at(-300, 400), screen), at(-300, 400));
     }
 }
