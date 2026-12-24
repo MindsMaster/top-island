@@ -54,9 +54,21 @@ struct Shared {
     duration_ms: Option<i64>,
     lyrics: Option<LocalLyrics>,
     lyrics_tried_ms: i64,
+    waiting_since_ms: Option<i64>,
 }
 
 impl Shared {
+    fn wait(&mut self, wanted: bool, now_ms: i64) {
+        self.waiting_since_ms = wanted.then(|| self.waiting_since_ms.unwrap_or(now_ms));
+    }
+
+    fn close(&mut self) {
+        *self = Self {
+            waiting_since_ms: self.waiting_since_ms,
+            ..Self::default()
+        };
+    }
+
     fn position_at(&self, now_ms: i64) -> i64 {
         if self.playing {
             self.position_ms + (now_ms - self.anchor_epoch_ms)
@@ -74,6 +86,9 @@ impl Shared {
     fn apply(&mut self, v: &Value, now_ms: i64) -> bool {
         if v.get("reply").and_then(Value::as_str) == Some("login") {
             self.logged_in = v.get("code").and_then(Value::as_i64) == Some(0);
+            if self.logged_in {
+                self.waiting_since_ms = None;
+            }
             return self.logged_in;
         }
         let data = v.get("data");
@@ -175,6 +190,10 @@ impl QqPipeProvider {
         self.shared().logged_in
     }
 
+    pub fn waiting_since_ms(&self) -> Option<i64> {
+        self.shared().waiting_since_ms
+    }
+
     fn send(&self, cmd: &str, params: Value) -> bool {
         if !self.is_connected() {
             return false;
@@ -235,10 +254,15 @@ fn run(
     on_change: fn(),
 ) {
     loop {
-        if wanted.load(Ordering::Acquire) {
+        let on = wanted.load(Ordering::Acquire);
+        shared
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .wait(on, now_ms());
+        if on {
             if let Ok(pipe) = File::options().read(true).write(true).open(PIPE) {
                 session(pipe, wanted, shared, outbox, on_change);
-                *shared.lock().unwrap_or_else(|e| e.into_inner()) = Shared::default();
+                shared.lock().unwrap_or_else(|e| e.into_inner()).close();
                 outbox.lock().unwrap_or_else(|e| e.into_inner()).clear();
                 on_change();
             }
@@ -364,6 +388,23 @@ mod tests {
             0,
         );
         s
+    }
+
+    #[test]
+    fn waiting_counts_from_the_first_try_until_login_or_switch_off() {
+        let mut s = Shared::default();
+        s.wait(true, 1_000);
+        s.close();
+        s.wait(true, 3_000);
+        assert_eq!(s.waiting_since_ms, Some(1_000));
+        s.wait(false, 5_000);
+        assert_eq!(s.waiting_since_ms, None);
+        s.wait(true, 7_000);
+        feed(&mut s, r#"{"code":0,"reply":"login"}"#, 8_000);
+        assert_eq!(s.waiting_since_ms, None);
+        s.close();
+        s.wait(true, 9_000);
+        assert_eq!(s.waiting_since_ms, Some(9_000));
     }
 
     #[test]

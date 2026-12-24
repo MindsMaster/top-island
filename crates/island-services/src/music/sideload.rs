@@ -549,13 +549,21 @@ impl Deployer {
         )
     }
 
-    /// 子进程同名 取最老
     fn running(&self) -> Option<Running> {
-        enum_pids(self.target.exe)
-            .into_iter()
-            .filter_map(query_process)
-            .min_by_key(|r| r.start_ms)
+        oldest(self.target.exe)
     }
+}
+
+/// 子进程同名 取最老
+fn oldest(exe: &str) -> Option<Running> {
+    enum_pids(exe)
+        .into_iter()
+        .filter_map(query_process)
+        .min_by_key(|r| r.start_ms)
+}
+
+pub fn started_ms(exe: &str) -> Option<i64> {
+    oldest(exe).map(|r| r.start_ms)
 }
 
 fn swap_in(staged: &Path, proxy: &Path) -> bool {
@@ -806,10 +814,6 @@ fn file_mtime_ms(p: &Path) -> Option<i64> {
     let modified = std::fs::metadata(p).ok()?.modified().ok()?;
     let dur = modified.duration_since(std::time::UNIX_EPOCH).ok()?;
     Some(dur.as_millis() as i64)
-}
-
-pub fn is_running(exe: &str) -> bool {
-    !enum_pids(exe).is_empty()
 }
 
 fn enum_pids(exe: &str) -> Vec<u32> {

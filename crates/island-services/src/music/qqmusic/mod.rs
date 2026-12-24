@@ -2,31 +2,29 @@ mod pipe;
 mod qrc;
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::sync::OnceLock;
 
 use island_core::MusicConfig;
 
 use super::integration::{GrantResult, Integration, IntegrationStatus};
 use super::provider::MusicProvider;
 use super::sideload;
+use crate::clock::now_ms;
 use pipe::QqPipeProvider;
 
 const EXE: &str = "QQMusic.exe";
 /// 旧版无本机接口 会一直连不上
-const CONNECT_GRACE: Duration = Duration::from_secs(15);
+const CONNECT_GRACE_MS: i64 = 15_000;
 
 #[derive(Debug)]
 pub struct QqMusic {
     pipe: OnceLock<QqPipeProvider>,
     wanted: AtomicBool,
-    waiting_since: Mutex<Option<Instant>>,
 }
 
 pub static QQMUSIC: QqMusic = QqMusic {
     pipe: OnceLock::new(),
     wanted: AtomicBool::new(false),
-    waiting_since: Mutex::new(None),
 };
 
 impl Integration for QqMusic {
@@ -48,16 +46,17 @@ impl Integration for QqMusic {
     }
 
     fn status(&self) -> IntegrationStatus {
-        let mut since = self.waiting_since.lock().unwrap_or_else(|e| e.into_inner());
-        if self.pipe.get().is_some_and(QqPipeProvider::is_connected) {
-            *since = None;
+        let pipe = self.pipe.get();
+        if pipe.is_some_and(QqPipeProvider::is_connected) {
             return IntegrationStatus::Connected;
         }
-        if !sideload::is_running(EXE) {
-            *since = None;
+        let Some(started) = sideload::started_ms(EXE) else {
             return IntegrationStatus::NotDetected;
-        }
-        if since.get_or_insert_with(Instant::now).elapsed() < CONNECT_GRACE {
+        };
+        let waited = pipe
+            .and_then(QqPipeProvider::waiting_since_ms)
+            .map_or(0, |since| now_ms() - since.max(started));
+        if waited < CONNECT_GRACE_MS {
             IntegrationStatus::Connecting
         } else {
             IntegrationStatus::Unsupported
