@@ -176,6 +176,17 @@ Function .onInit
     ${If} $4 != ""
       StrCpy $INSTDIR $4
     ${EndIf}
+
+    ; publisher 改过名 旧位置从卸载键取
+    ${If} $INSTDIR == "$LOCALAPPDATA\${PRODUCTNAME}"
+    ${AndIfNot} ${FileExists} "$INSTDIR\uninstall.exe"
+      ReadRegStr $9 HKCU "${UNINSTKEY}" "InstallLocation"
+      !insertmacro NormalizePath $9
+      ${If} $9 != ""
+      ${AndIf} ${FileExists} "$9\uninstall.exe"
+        StrCpy $INSTDIR $9
+      ${EndIf}
+    ${EndIf}
   ${EndIf}
 FunctionEnd
 
@@ -288,17 +299,6 @@ Function CreateDesktopShortcut
 FunctionEnd
 
 Section Install
-  ; publisher 改过名 旧位置从卸载键取
-  ${If} $INSTDIR == "$LOCALAPPDATA\${PRODUCTNAME}"
-  ${AndIfNot} ${FileExists} "$INSTDIR\uninstall.exe"
-    ReadRegStr $9 HKCU "${UNINSTKEY}" "InstallLocation"
-    !insertmacro NormalizePath $9
-    ${If} $9 != ""
-    ${AndIf} ${FileExists} "$9\uninstall.exe"
-      StrCpy $INSTDIR $9
-    ${EndIf}
-  ${EndIf}
-
   !insertmacro CloseApp ""
 
   SetOutPath $INSTDIR
