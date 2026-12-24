@@ -5,7 +5,7 @@ use gpui::{div, img, px, BoxShadow, Div, FontWeight, ImageSource, Pixels, Render
 use island_state::notices::Notice;
 
 use crate::look::Palette;
-use crate::morph::Pose;
+use crate::morph::{face, Pose};
 use crate::Store;
 
 #[derive(Clone)]
@@ -54,10 +54,15 @@ impl Face {
             ),
             Self::Blank => tile,
             Self::Letter(letter) => tile
-                .text_size(px(5.0 + pose.height / 4.0))
+                // 对边长分档 两端字号才不变
+                .text_size(px(5.0 + face(pose.height) / 4.0))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(c.ink_1)
-                .child(letter.to_string()),
+                .child(
+                    div()
+                        .debug_selector(|| "letter".into())
+                        .child(letter.to_string()),
+                ),
             Self::Hidden => tile.child(smudge(px(10.0), c).w(px(10.0))),
         }
     }

@@ -489,6 +489,32 @@ fn flying_text_uses_few_sizes() {
 }
 
 #[test]
+fn flying_letter_uses_few_sizes() {
+    let mut s = Stage::new(DARK, 64.0).unwrap();
+    let item = NotificationItem {
+        id: 1,
+        aumid: "app".into(),
+        app: "微信".into(),
+        title: "南湖".into(),
+        arrival: s.data(|store, cx| store.ms(cx)),
+        ..Default::default()
+    };
+    give(&mut s, Event::Notifications(vec![item]));
+    s.run(1000);
+    let mut seen = vec![s.bounds("letter").size.width];
+    s.change(|i, window, cx| i.open(Page::Messages, window, cx));
+    for _ in 0..500 {
+        s.cx.background_executor()
+            .advance_clock(Duration::from_millis(1));
+        s.cx.run_until_parked_with_frame();
+        seen.push(s.bounds("letter").size.width);
+    }
+    seen.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    seen.dedup();
+    assert!((4..20).contains(&seen.len()), "{} {seen:?}", seen.len());
+}
+
+#[test]
 fn a_long_alert_reads_out_under_the_pointer() {
     let mut s = stage();
     let link = "https://example.com/a/very/long/path/that/never/fits/in/the/bar";
