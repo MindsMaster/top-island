@@ -187,6 +187,7 @@ impl Weather {
                             .size(32.0, 16.0)
                             .ink(c.ink_3)
                             .danger()
+                            .loose()
                             .on_click(move |_, _, cx| {
                                 change(&gone, cx, |s| remove_city(&mut s.weather, &id));
                             }),

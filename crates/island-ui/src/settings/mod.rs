@@ -319,7 +319,7 @@ impl Render for Settings {
         let id = self.entry().1;
         let scroll = Scroll::new(format!("page-{id}"))
             .bar()
-            .spill(PAD, PAD - THUMB)
+            .inset(PAD, PAD - THUMB)
             .size_full()
             .child(
                 div()
@@ -344,8 +344,8 @@ impl Render for Settings {
                     .absolute()
                     .top(px(PAD + 36.0 + 8.0))
                     .bottom_0()
-                    .left(px(PAD + NAV + PAD + PAD))
-                    .right(px(PAD + PAD - THUMB))
+                    .left(px(PAD + NAV + PAD))
+                    .right(px(PAD))
                     .child(scroll),
             );
         div()

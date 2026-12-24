@@ -294,6 +294,53 @@ fn city_buttons_keep_both_ends() {
 }
 
 #[test]
+fn city_buttons_and_the_thumb_share_the_edge() {
+    let mut s = open(Section::Weather);
+    press(&mut s, "add-city");
+    s.write("京");
+    s.settle();
+    let found = ["a", "b", "c", "d", "e"].map(|id| [id, "北京", "", ""]);
+    s.cities("京", &found);
+    s.settle();
+    let full = settings(&mut s);
+    let button = s.bounds("remove-r1");
+    let y = button.center().y;
+    let mut missed = Vec::new();
+    for by in 0..32 {
+        let at = point(button.left() + px(by as f32 + 0.5), y);
+        s.point_to(at);
+        s.settle();
+        let thumb = s.find("thumb").is_some_and(|b| b.right() == px(463.0));
+        s.click(at);
+        s.settle();
+        if !thumb || cities(&mut s) != "旧金山" {
+            missed.push(by);
+        }
+        s.data(|store, cx| {
+            store.model.settings = full.clone();
+            cx.notify();
+        });
+        s.settle();
+    }
+    assert!(missed.is_empty(), "没有滚动条或删不掉的列 {missed:?}");
+
+    let grip = s.bounds("grip-r1");
+    s.wheel(point(grip.left() + px(0.5), y), 1.0);
+    s.settle();
+    assert_eq!(s.bounds("grip-r1").top(), grip.top() - px(24.0));
+    s.wheel(point(grip.left() + px(0.5), y), -1.0);
+    s.settle();
+
+    let from = point(px(461.5), y);
+    s.hold(from);
+    s.drag_to(from + point(px(0.0), px(12.0)));
+    s.release(from + point(px(0.0), px(12.0)));
+    s.settle();
+    assert!(s.bounds("grip-r1").top() < grip.top() - px(12.0));
+    assert_eq!(cities(&mut s), "上海 旧金山");
+}
+
+#[test]
 fn removing_every_city_leaves_no_trace() {
     let mut s = open(Section::Weather);
     let at = s.center("remove-r1");

@@ -186,6 +186,7 @@ pub struct IconButton {
     ink: Option<Hsla>,
     danger: bool,
     disabled: bool,
+    loose: bool,
     pub(super) act: Option<Act<ClickEvent>>,
 }
 
@@ -207,6 +208,7 @@ impl IconButton {
             ink: None,
             danger: false,
             disabled: false,
+            loose: false,
             act: None,
         }
     }
@@ -251,6 +253,12 @@ impl IconButton {
         self.disabled = disabled;
         self
     }
+
+    /// 按住可拖外层 拖过就不算点
+    pub fn loose(mut self) -> Self {
+        self.loose = true;
+        self
+    }
 }
 
 impl RenderOnce for IconButton {
@@ -274,6 +282,7 @@ impl RenderOnce for IconButton {
             .justify_center()
             .size(px(self.side))
             .when(self.disabled, |el| el.opacity(0.4))
+            .when(self.loose, Tap::loose)
             .draw(move |touch| Glyph {
                 scale: 1.0 - 0.1 * touch.down,
                 ..Glyph::new((id, "glyph"), name, side, mix(ink, over, touch.hot))

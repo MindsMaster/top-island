@@ -31,7 +31,7 @@ pub struct Scroll {
     under: Option<Hsla>,
     row: Option<f32>,
     bar: bool,
-    spill: (f32, f32),
+    inset: (f32, f32),
 }
 
 struct State {
@@ -59,7 +59,7 @@ impl Scroll {
             under: None,
             row: None,
             bar: false,
-            spill: (0.0, 0.0),
+            inset: (0.0, 0.0),
         }
     }
 
@@ -73,9 +73,9 @@ impl Scroll {
         self
     }
 
-    /// 裁剪边左右外扩 内容不动
-    pub fn spill(mut self, left: f32, right: f32) -> Self {
-        self.spill = (left, right);
+    /// 左右留白 内容可外扩到这里
+    pub fn inset(mut self, left: f32, right: f32) -> Self {
+        self.inset = (left, right);
         self
     }
 
@@ -131,13 +131,13 @@ impl RenderOnce for Scroll {
         let room = view - tall;
         let top = if max > 0.0 { at / max * room } else { 0.0 };
 
-        let (left, right) = self.spill;
+        let (left, right) = self.inset;
         let under = self.under.unwrap_or(c.surface);
         let veil = |angle: f32, height: f32, near: f32| {
             div()
                 .absolute()
-                .left(px(-left))
-                .right(px(-right))
+                .left_0()
+                .right_0()
                 .h(px(height))
                 .opacity((near / 24.0).clamp(0.0, 1.0))
                 .bg(linear_gradient(
@@ -200,8 +200,40 @@ impl RenderOnce for Scroll {
                     cx.notify();
                 });
             });
+        let mut grip = (shown > 0.0).then(|| {
+            grab(held.clone(), move |phase, at, _, _, cx| {
+                drag.update(cx, |state, cx| {
+                    let now = cx.background_executor().now();
+                    let y = f32::from(at.y - state.handle.bounds().top());
+                    match phase {
+                        Grab::Start => state.grip = y - top,
+                        Grab::End | Grab::Cancel => {
+                            state.at.aim(whole(state.at.value()), GLIDE, now);
+                        }
+                        Grab::Move => {
+                            let to = (y - state.grip) / room * state.max();
+                            state.at.place(to.clamp(0.0, state.max()), now);
+                        }
+                    }
+                    cx.notify();
+                });
+            })
+        });
+        let strip = || {
+            div()
+                .absolute()
+                .top(px(top))
+                .right(px(right - 4.0))
+                .w(px(8.0))
+                .h(px(tall))
+        };
         let view_of = handle.clone();
-        body.child(
+        // 垫在下面 外扩的按钮先接点击
+        body.children(
+            grip.take_if(|_| right > 0.0)
+                .map(|grip| strip().child(grip)),
+        )
+        .child(
             div()
                 .on_children_prepainted(move |_, window, cx| {
                     let size = (view_of.max_offset().y, view_of.bounds().size.height);
@@ -228,8 +260,7 @@ impl RenderOnce for Scroll {
                 .id((self.id.clone(), "view"))
                 .flex()
                 .flex_col()
-                .ml(px(-left))
-                .mr(px(-right))
+                .w_full()
                 .pl(px(left))
                 .pr(px(right))
                 .flex_grow_1()
@@ -256,17 +287,12 @@ impl RenderOnce for Scroll {
                 ),
         )
         .child(veil(180.0, 20.0, at).top_0())
-        // 外扩后会盖到设置窗的圆角外
+        // 有留白时会盖到设置窗的圆角外
         .child(veil(0.0, 20.0, max - at).bottom_0().rounded_b(px(left)))
         .when(shown > 0.0, |el| {
             el.child(
-                div()
+                strip()
                     .debug_selector(|| "thumb".into())
-                    .absolute()
-                    .top(px(top))
-                    .right(px(-4.0))
-                    .w(px(8.0))
-                    .h(px(tall))
                     .opacity(shown)
                     .child(
                         div()
@@ -278,23 +304,7 @@ impl RenderOnce for Scroll {
                             .rounded(px(1.5))
                             .bg(c.ink_1.opacity(if held.get() { 0.5 } else { 0.25 })),
                     )
-                    .child(grab(held, move |phase, at, _, _, cx| {
-                        drag.update(cx, |state, cx| {
-                            let now = cx.background_executor().now();
-                            let y = f32::from(at.y - state.handle.bounds().top());
-                            match phase {
-                                Grab::Start => state.grip = y - top,
-                                Grab::End | Grab::Cancel => {
-                                    state.at.aim(whole(state.at.value()), GLIDE, now);
-                                }
-                                Grab::Move => {
-                                    let to = (y - state.grip) / room * state.max();
-                                    state.at.place(to.clamp(0.0, state.max()), now);
-                                }
-                            }
-                            cx.notify();
-                        });
-                    })),
+                    .children(grip),
             )
         })
     }
