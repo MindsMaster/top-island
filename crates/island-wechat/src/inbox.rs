@@ -7,8 +7,6 @@ use crate::discover::is_message_db_name;
 use crate::error::Result;
 use crate::reader::{latest_ids, open_decrypted, read_new_messages, wal_path_of, RawMessage};
 
-/// 早于启动这么久的算历史同步
-const HISTORY_GRACE_SECS: i64 = 300;
 const MAX_BACKOFF_SHIFT: u32 = 6;
 
 fn stat_mtime_ms(f: &Path) -> u64 {
@@ -87,7 +85,7 @@ impl MessageDb {
 #[derive(Debug)]
 pub struct Inbox {
     data_dir: PathBuf,
-    /// unix 秒
+    /// unix 秒 更早的是历史同步
     since: i64,
     dbs: HashMap<PathBuf, MessageDb>,
 }
@@ -96,7 +94,7 @@ impl Inbox {
     pub fn new(data_dir: &Path, started: i64) -> Self {
         Self {
             data_dir: data_dir.to_path_buf(),
-            since: started - HISTORY_GRACE_SECS,
+            since: started,
             dbs: message_db_files(data_dir)
                 .into_iter()
                 .map(|path| (path, MessageDb::new(true)))
@@ -363,7 +361,8 @@ mod tests {
         for i in 0..100 {
             db.add("b", START - 86400 + i, "history");
         }
-        db.add("b", START - 2, "hello");
+        db.add("b", START - 2, "read on the phone");
+        db.add("b", START + 2, "hello");
         db.save(2);
         assert_eq!(poll(&mut inbox), ["hello"]);
     }
