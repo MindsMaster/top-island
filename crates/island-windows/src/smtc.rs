@@ -1,7 +1,7 @@
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use windows::core::{Ref, RuntimeType, BOOL};
+use windows::core::{Ref, RuntimeType};
 use windows::Foundation::TypedEventHandler;
 use windows::Media::Control::{
     CurrentSessionChangedEventArgs, GlobalSystemMediaTransportControlsSession as Session,
@@ -11,17 +11,9 @@ use windows::Media::Control::{
     TimelinePropertiesChangedEventArgs,
 };
 use windows::Storage::Streams::DataReader;
-use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, WPARAM};
-use windows::Win32::System::Threading::{
-    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
-};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP,
     VIRTUAL_KEY, VK_MEDIA_NEXT_TRACK, VK_MEDIA_PLAY_PAUSE, VK_MEDIA_PREV_TRACK,
-};
-use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetWindowTextLengthW, GetWindowThreadProcessId, SendMessageTimeoutW,
-    SMTO_ABORTIFHUNG, WM_APPCOMMAND,
 };
 use windows_future::{AsyncStatus, IAsyncOperation};
 
@@ -211,10 +203,9 @@ impl SmtcClient {
         Ok(())
     }
 
-    /// 逐级回退 会话接口 定向 APPCOMMAND 全局媒体键
+    /// 会话接口做不了时按一次全局媒体键
     /// 网易云 TryPauseAsync 会假成功 上层按播放态纠偏
     pub fn control(&mut self, app: &str, action: MediaAction) {
-        let mut ok = false;
         if let Some(session) = self.find(app) {
             let op = match action {
                 MediaAction::Play => session.TryPlayAsync(),
@@ -223,22 +214,10 @@ impl SmtcClient {
                 MediaAction::Prev => session.TrySkipPreviousAsync(),
             };
             match op.and_then(|op| block_on(&op)) {
-                Ok(v) => ok = v,
-                Err(e) => eprintln!("[smtc] 会话级控制 {action:?} 失败，走兜底链路: {e}"),
+                Ok(true) => return,
+                Ok(false) => {}
+                Err(e) => eprintln!("[smtc] 会话级控制 {action:?} 失败，改用媒体键: {e}"),
             }
-        }
-        if ok {
-            return;
-        }
-        // APPCOMMAND_MEDIA_PLAY PAUSE NEXTTRACK PREVIOUSTRACK
-        let cmd = match action {
-            MediaAction::Play => 46,
-            MediaAction::Pause => 47,
-            MediaAction::Next => 11,
-            MediaAction::Prev => 12,
-        };
-        if send_app_command(app, cmd) {
-            return;
         }
         let vk = match action {
             MediaAction::Play | MediaAction::Pause => VK_MEDIA_PLAY_PAUSE,
@@ -384,89 +363,6 @@ fn press_media_key(vk: VIRTUAL_KEY) {
     if sent as usize != inputs.len() {
         eprintln!("[smtc] 全局媒体键发送不完整（{sent}/{}）", inputs.len());
     }
-}
-
-/// APPCOMMAND 在 lParam 高 16 位
-fn send_app_command_hwnd(hwnd: HWND, cmd: i32) -> bool {
-    let mut result = 0usize;
-    let delivered = unsafe {
-        SendMessageTimeoutW(
-            hwnd,
-            WM_APPCOMMAND,
-            WPARAM(hwnd.0 as usize),
-            LPARAM(((cmd as i64) << 16) as isize),
-            SMTO_ABORTIFHUNG,
-            2000,
-            Some(&mut result),
-        )
-    };
-    // 送达不等于处理 处理了才返回非零
-    delivered.0 != 0 && result != 0
-}
-
-struct AppCommandSearch {
-    target_exe: String,
-    cmd: i32,
-    handled: bool,
-}
-
-unsafe extern "system" fn enum_app_window_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
-    unsafe {
-        let ctx = &mut *(lparam.0 as *mut AppCommandSearch);
-        if ctx.handled || GetWindowTextLengthW(hwnd) <= 0 {
-            return BOOL::from(!ctx.handled);
-        }
-        let mut pid = 0u32;
-        GetWindowThreadProcessId(hwnd, Some(&mut pid));
-        if pid != 0 && process_exe_matches(pid, &ctx.target_exe) {
-            ctx.handled = send_app_command_hwnd(hwnd, ctx.cmd);
-        }
-        BOOL::from(!ctx.handled)
-    }
-}
-
-/// target 不带 .exe
-pub(crate) fn process_exe_matches(pid: u32, target: &str) -> bool {
-    let matches = (|| -> Option<bool> {
-        let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
-        let mut buf = [0u16; 1024];
-        let mut len = buf.len() as u32;
-        let path = unsafe {
-            QueryFullProcessImageNameW(
-                handle,
-                PROCESS_NAME_WIN32,
-                windows::core::PWSTR(buf.as_mut_ptr()),
-                &mut len,
-            )
-        }
-        .ok();
-        unsafe {
-            let _ = CloseHandle(handle);
-        }
-        path?;
-        let full = String::from_utf16_lossy(&buf[..len as usize]);
-        let name = full.rsplit(['\\', '/']).next()?.to_lowercase();
-        Some(name == format!("{target}.exe"))
-    })();
-    matches.unwrap_or(false)
-}
-
-fn send_app_command(app_id: &str, cmd: i32) -> bool {
-    if !app_id.to_ascii_lowercase().ends_with(".exe") {
-        return false;
-    }
-    let mut ctx = AppCommandSearch {
-        target_exe: app_id[..app_id.len() - 4].to_lowercase(),
-        cmd,
-        handled: false,
-    };
-    unsafe {
-        let _ = EnumWindows(
-            Some(enum_app_window_proc),
-            LPARAM(&mut ctx as *mut AppCommandSearch as isize),
-        );
-    }
-    ctx.handled
 }
 
 struct Watcher {
