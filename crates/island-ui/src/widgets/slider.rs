@@ -19,6 +19,7 @@ pub struct Slider {
     held: Option<Rc<Cell<bool>>>,
     pub(super) drag: Option<Act<f32>>,
     pub(super) act: Option<Act<f32>>,
+    pub(super) cancel: Option<Act<()>>,
 }
 
 struct State {
@@ -41,6 +42,7 @@ impl Slider {
             held: None,
             drag: None,
             act: None,
+            cancel: None,
         }
     }
 
@@ -131,6 +133,7 @@ impl RenderOnce for Slider {
             .when(focused, |el| el.child(ring(12.0, 4.0, window, cx)))
             .when_some(self.act, |el, act| {
                 let (step, drag, keys) = (self.step, self.drag, act.clone());
+                let cancel = self.cancel;
                 let (hover, value) = (state.clone(), self.value);
                 el.cursor_pointer()
                     .track_focus(&focus)
@@ -152,6 +155,13 @@ impl RenderOnce for Slider {
                         cx.stop_propagation();
                     })
                     .child(grab(held, move |phase, at, bounds, window, cx| {
+                        if phase == Grab::Cancel {
+                            state.update(cx, |_, cx| cx.notify());
+                            if let Some(cancel) = &cancel {
+                                cancel(&(), window, cx);
+                            }
+                            return;
+                        }
                         let part = ((at.x - bounds.left()) / bounds.size.width).clamp(0.0, 1.0);
                         let next = start + (end - start) * part;
                         state.update(cx, |state, cx| {

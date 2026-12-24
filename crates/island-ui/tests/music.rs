@@ -162,6 +162,26 @@ fn losing_seek_mid_drag_gives_the_place_back() {
 }
 
 #[test]
+fn move_without_a_button_drops_the_drag() {
+    for full in [true, false] {
+        let mut s = opened(|_| {});
+        let at = s.center("progress");
+        s.hold(at);
+        s.settle();
+        if full {
+            s.change(|i, window, cx| i.set_fullscreen(true, window, cx));
+        }
+        s.point_to(point(px(-1.0), px(-1.0)));
+        assert!(position(&mut s) < 30_000, "{full}");
+        s.drag_to(at);
+        s.release(at);
+        assert!(position(&mut s) < 30_000, "{full}");
+        let sent = s.sent();
+        assert!(sent.is_empty(), "{full} {sent:?}");
+    }
+}
+
+#[test]
 fn next_song_mid_drag_ends_the_drag() {
     for wait in [0, 200] {
         let mut s = opened(|_| {});

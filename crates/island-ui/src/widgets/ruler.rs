@@ -149,6 +149,9 @@ impl RenderOnce for Ruler {
                         cx.stop_propagation();
                     })
                     .child(grab(held, move |phase, at, bounds, window, cx| {
+                        if phase == Grab::Cancel {
+                            return;
+                        }
                         if phase == Grab::Start {
                             window.focus(&focus, cx);
                         }

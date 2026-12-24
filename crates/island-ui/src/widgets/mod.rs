@@ -104,6 +104,7 @@ acts! {
     Stepper.on_change(act: i32);
     Slider.on_drag(drag: f32);
     Slider.on_change(act: f32);
+    Slider.on_cancel(cancel: ());
     Ruler.on_change(act: u32);
     TimeInput.on_change(act: (u32, u32));
     TimeInput.on_enter(enter: ());
@@ -233,6 +234,8 @@ pub(crate) enum Grab {
     Start,
     Move,
     End,
+    /// 没松手就断了 如窗口藏起
+    Cancel,
 }
 
 pub(crate) fn grab(
@@ -266,7 +269,7 @@ pub(crate) fn grab(
                         Grab::Move
                     } else {
                         held.set(false);
-                        Grab::End
+                        Grab::Cancel
                     };
                     then(grab, event.position, bounds, window, cx);
                     cx.stop_propagation();

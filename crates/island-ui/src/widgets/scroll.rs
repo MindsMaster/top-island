@@ -271,7 +271,7 @@ impl RenderOnce for Scroll {
                             let y = f32::from(at.y - state.handle.bounds().top());
                             match phase {
                                 Grab::Start => state.grip = y - top,
-                                Grab::End => {
+                                Grab::End | Grab::Cancel => {
                                     state.at.aim(whole(state.at.value()), GLIDE, now);
                                 }
                                 Grab::Move => {

@@ -177,6 +177,7 @@ impl Panel {
             .held(&self.held);
         let bar = if song.seekable {
             let (drag, drop) = (self.store.clone(), self.store.clone());
+            let back = self.store.clone();
             bar.on_drag(move |at, _, cx| {
                 drag.update(cx, |store, cx| {
                     store.act(cx, |model, _, _| model.music.scrub(*at as i64));
@@ -188,6 +189,11 @@ impl Panel {
                         let ms = now.timestamp().as_millisecond();
                         model.music.seek(*at as i64, ms, out);
                     });
+                });
+            })
+            .on_cancel(move |(), _, cx| {
+                back.update(cx, |store, cx| {
+                    store.act(cx, |model, _, _| model.music.drop_scrub());
                 });
             })
         } else {

@@ -193,6 +193,17 @@ fn ruler_steps_by_one_up_to_the_limit() {
 }
 
 #[test]
+fn ruler_keeps_its_place_when_hidden_mid_drag() {
+    let mut s = opened(json!([]));
+    let ruler = s.bounds("ruler");
+    s.hold(ruler.center());
+    s.drag_to(point(ruler.right() - px(2.0), ruler.center().y));
+    s.change(|i, window, cx| i.set_fullscreen(true, window, cx));
+    s.point_to(point(px(-1.0), px(-1.0)));
+    assert_eq!(minutes(&mut s), 120);
+}
+
+#[test]
 fn running_countdown_wakes_once_a_second() {
     for large in [false, true] {
         let mut s = stage(two());

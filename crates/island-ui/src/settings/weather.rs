@@ -108,7 +108,7 @@ impl Weather {
     fn drag(&mut self, id: &str, phase: Grab, y: Pixels, cx: &mut Context<Self>) {
         match phase {
             Grab::Start => self.dragged = Some(id.into()),
-            Grab::End => self.dragged = None,
+            Grab::End | Grab::Cancel => self.dragged = None,
             Grab::Move => {
                 let slot = f32::from(y - self.top.get()) / ROW;
                 let cities = &self.store.read(cx).model.settings.weather.cities;
