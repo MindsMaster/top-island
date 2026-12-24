@@ -430,3 +430,54 @@ fn thousands_of_lines_still_find_their_place() {
     let off = s.bounds("lyric").center().y - s.bounds("lyrics").center().y;
     assert!(f32::from(off).abs() < 1.0);
 }
+
+#[test]
+fn a_line_growing_under_the_pointer_keeps_the_hover() {
+    let mut s = playing(|_| {});
+    sing(&mut s, &[(0, "好")]);
+    let at = s.center("pill");
+    s.point_to(at);
+    s.settle();
+    s.away();
+    s.settle();
+    let line = LyricLine {
+        time_ms: 0,
+        text: "把旧版本存档迁移到新的分块格式".repeat(4),
+    };
+    let data = LyricsData {
+        lines: vec![line],
+        duration_ms: 0,
+    };
+    s.data(|store, cx| store.receive(Event::Lyrics("demo:1".into(), Some(data)), cx));
+    s.run(32);
+    let side = at - point(px(300.0), px(0.0));
+    s.point_to(side);
+    s.run(160);
+    assert!(s.island(|i| i.moving()));
+    assert_eq!(s.island(|i| i.mode()), Mode::Quick);
+    assert!(s.hot().hover.contains(&side));
+}
+
+#[test]
+fn going_in_and_out_never_widens_the_hover() {
+    let mut s = playing(|_| {});
+    let long = "把旧版本存档迁移到新的分块格式".repeat(4);
+    for line in ["好", &long] {
+        sing(&mut s, &[(0, line)]);
+        let rest = s.hot().hover;
+        let at = s.center("pill");
+        s.point_to(at);
+        s.settle();
+        let over = s.hot().hover;
+        for wait in [16, 48, 96, 160, 240, 16, 48, 96] {
+            s.away();
+            s.run(wait);
+            s.point_to(at);
+            s.run(160);
+            assert_eq!(s.hot().hover, over, "{wait}");
+        }
+        s.away();
+        s.settle();
+        assert_eq!(s.hot().hover, rest);
+    }
+}

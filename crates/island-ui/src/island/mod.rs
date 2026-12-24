@@ -129,7 +129,6 @@ pub struct Island {
     peeking: bool,
     asking: Option<f32>,
     before: f32,
-    returning: bool,
     alert: Option<Alert>,
     alerted: bool,
     raised: Instant,
@@ -204,7 +203,6 @@ impl Island {
             peeking: false,
             asking: None,
             before: REST,
-            returning: false,
             alert: None,
             alerted: false,
             raised: now,
@@ -516,11 +514,8 @@ impl Island {
     fn change(&mut self, key: Key, feel: Feel, window: &mut Window, cx: &mut Context<Self>) {
         let now = cx.background_executor().now();
         let last = self.live().key;
-        if key == Key::Status && !(self.returning && self.moving()) {
-            self.before = self.width.target().max(self.width.value().ceil());
-        }
-        self.returning = last == Key::Status;
         if key == Key::Status {
+            self.before = self.width.target().max(self.width.value().ceil());
             self.asking = None;
         }
         self.stage.shoot(feel);
