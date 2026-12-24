@@ -124,12 +124,22 @@ pub fn answer(
     edits
 }
 
-pub fn undo(edits: &[Edit], tasks: &mut Tasks, alarms: &mut Alarms, out: &mut Vec<Command>) {
+/// 返回是否还原了哪怕一处
+pub fn undo(
+    edits: &[Edit],
+    tasks: &mut Tasks,
+    alarms: &mut Alarms,
+    out: &mut Vec<Command>,
+) -> bool {
     let mut data = Data::of(tasks, alarms);
+    let mut restored = false;
     for edit in edits.iter().rev() {
-        revert(&mut data, edit);
+        restored |= revert(&mut data, edit);
     }
-    data.commit(tasks, alarms, out);
+    if restored {
+        data.commit(tasks, alarms, out);
+    }
+    restored
 }
 
 fn stamp(t: DateTime) -> String {
@@ -549,15 +559,17 @@ fn read_time(text: &str, tz: &TimeZone) -> Option<(ZonedDateTime, bool)> {
     (start.datetime() == day.at(h, m, 0, 0)).then_some((start, false))
 }
 
-fn revert(data: &mut Data, edit: &Edit) {
+fn revert(data: &mut Data, edit: &Edit) -> bool {
+    let mut restored = false;
     for c in &edit.tasks {
-        restore(&mut data.tasks, c);
+        restored |= restore(&mut data.tasks, c);
     }
     for c in &edit.alarms {
-        restore(&mut data.alarms, c);
+        restored |= restore(&mut data.alarms, c);
     }
     data.tasks.sort_by_key(|t| t.created_at);
     data.alarms.sort_by(|a, b| a.time.cmp(&b.time));
+    restored
 }
 
 fn fields<T: Serialize>(entry: &T) -> Map<String, Value> {
@@ -567,33 +579,40 @@ fn fields<T: Serialize>(entry: &T) -> Map<String, Value> {
     }
 }
 
-fn restore<T: Entry>(list: &mut Vec<T>, c: &Change<T>) {
+fn restore<T: Entry>(list: &mut Vec<T>, c: &Change<T>) -> bool {
     let at = |e: &T| list.iter().position(|o| o.id() == e.id());
     match (&c.before, &c.after) {
-        (Some(before), None) if at(before).is_none() => list.push(before.clone()),
+        (Some(before), None) if at(before).is_none() => {
+            list.push(before.clone());
+            true
+        }
         (None, Some(after)) => {
             let Some(i) = at(after) else {
-                return;
+                return false;
             };
             let (mut now, mut after) = (fields(&list[i]), fields(after));
             now.remove("notified");
             after.remove("notified");
-            if now == after {
+            let same = now == after;
+            if same {
                 list.remove(i);
             }
+            same
         }
         (Some(before), Some(after)) => {
             let Some(i) = at(after) else {
-                return;
+                return false;
             };
             let (before, after) = (fields(before), fields(after));
             let mut now = fields(&list[i]);
+            let mut restored = false;
             for key in after.keys().filter(|k| before.get(*k) != after.get(*k)) {
                 if now.get(key) == after.get(key) {
                     match before.get(key) {
                         Some(v) => now.insert(key.clone(), v.clone()),
                         None => now.remove(key),
                     };
+                    restored = true;
                 }
             }
             if before.get("due_time") != after.get("due_time")
@@ -606,8 +625,9 @@ fn restore<T: Entry>(list: &mut Vec<T>, c: &Change<T>) {
             if let Ok(entry) = serde_json::from_value(now.into()) {
                 list[i] = entry;
             }
+            restored
         }
-        _ => {}
+        _ => false,
     }
 }
 

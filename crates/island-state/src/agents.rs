@@ -29,6 +29,8 @@ pub struct Cue {
     pub action: Action,
     pub items: Vec<String>,
     pub undone: bool,
+    /// 都被用户改过时为假
+    pub restored: bool,
     /// 与 items 一一对应
     ids: Vec<String>,
     edits: Vec<Edit>,
@@ -168,6 +170,7 @@ impl Agents {
                         action: edit.action,
                         items: Vec::new(),
                         undone: false,
+                        restored: false,
                         ids: Vec::new(),
                         edits: Vec::new(),
                         at: now,
@@ -191,7 +194,7 @@ impl Agents {
     ) {
         if let Some(cue) = self.cues.front_mut().filter(|c| !c.undone) {
             cue.undone = true;
-            planner::undo(&cue.edits, tasks, alarms, out);
+            cue.restored = planner::undo(&cue.edits, tasks, alarms, out);
             self.arm(now);
         }
     }
@@ -640,11 +643,29 @@ mod tests {
             (Action::Edit, &["a".into()][..])
         );
         assert_eq!(p.undo(20), [Command::Store("tasks", json!([]))]);
-        assert!(p.cue().unwrap().undone);
+        assert!(p.cue().unwrap().undone && p.cue().unwrap().restored);
         assert!(p.undo(21).is_empty());
         assert_eq!(p.agents.next(21), Some(20 + UNDONE));
         p.agents.tick(20 + UNDONE);
         assert!(p.cue().is_none());
+    }
+
+    #[test]
+    fn undo_admits_when_the_user_changed_it_all() {
+        for gone in [true, false] {
+            let mut p = Planner::new();
+            p.edit("Codex", json!({ "todos": [{ "text": "a" }] }), 0);
+            if gone {
+                p.tasks.list.clear();
+            } else {
+                p.tasks.list[0].text = "b".into();
+            }
+            let kept = p.tasks.list.clone();
+            assert!(p.undo(20).is_empty());
+            assert_eq!(p.tasks.list, kept);
+            let cue = p.cue().unwrap();
+            assert!(cue.undone && !cue.restored);
+        }
     }
 
     #[test]

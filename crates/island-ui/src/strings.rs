@@ -234,6 +234,7 @@ strings! {
     agents_alarms(n) => "{n} 个闹钟", "{n} alarms";
     agents_undo => "撤销", "Undo";
     agents_undone => "已撤销", "Undone";
+    agents_undo_failed => "未能撤销", "Couldn't undo";
     agents_paste => "复制提示词到 Agent", "Copy prompt to agent";
     agents_copy => "复制", "Copy";
     agents_copy_prompt => "复制提示词", "Copy prompt";

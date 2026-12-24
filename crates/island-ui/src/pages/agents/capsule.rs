@@ -75,7 +75,8 @@ impl Capsule {
         let dots = store.model.companions(Some(Owner::Agents), store.ms(cx));
         let tail = if dots.is_empty() { 4.0 } else { 12.0 };
         let did = match cue.action {
-            _ if cue.undone => s::agents_undone(lang),
+            _ if cue.restored => s::agents_undone(lang),
+            _ if cue.undone => s::agents_undo_failed(lang),
             Action::Add => s::agents_did_add(lang),
             Action::Edit => s::agents_did_edit(lang),
             Action::Done => s::agents_did_done(lang),
