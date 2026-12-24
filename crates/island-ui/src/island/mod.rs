@@ -408,7 +408,9 @@ impl Island {
         if alert.is_some() != self.alerted {
             self.alerted = alert.is_some();
             if self.alerted {
-                self.mode = Mode::Still;
+                if self.mode == Mode::Large {
+                    self.mode = Mode::Still;
+                }
                 self.peeking &= self.hovered;
                 self.alert = alert;
                 return self.sync(window, cx);

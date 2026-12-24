@@ -554,3 +554,28 @@ fn companion_dots_grow_in() {
         set_reduced(false);
     }
 }
+
+#[test]
+fn hover_bar_comes_back_after_an_alert() {
+    for full in [false, true] {
+        let mut s = stage();
+        s.change(|i, window, cx| i.set_fullscreen(full, window, cx));
+        s.settle();
+        let at = point(px(WINDOW.width / 2.0), px(if full { 1.0 } else { 30.0 }));
+        s.point_to(FAR);
+        s.point_to(at);
+        s.settle();
+        assert_eq!(s.island(|i| i.mode()), Mode::Quick);
+        give(&mut s, web());
+        s.settle();
+        assert!(s.find("open").is_some() && s.find("settings").is_none());
+        s.data(|store, cx| store.act(cx, |m, _, _| m.dismiss()));
+        s.settle();
+        assert_eq!(s.island(|i| i.mode()), Mode::Quick);
+        assert!(s.find("settings").is_some());
+        s.point_to(FAR);
+        s.settle();
+        assert_eq!(s.island(|i| i.mode()), Mode::Still);
+        assert_eq!(s.island(|i| i.hidden()), full);
+    }
+}
