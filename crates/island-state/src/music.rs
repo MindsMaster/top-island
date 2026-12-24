@@ -57,7 +57,6 @@ fn bare(name: Option<&str>) -> String {
 
 #[derive(Debug, Clone, Default)]
 pub struct Music {
-    pub provider: String,
     pub loaded: bool,
     pub playing: bool,
     pub track: String,
@@ -103,7 +102,6 @@ impl Music {
                 != identity(&self.song_id, &self.track, &self.artist);
 
         self.loaded = true;
-        self.provider = state.provider.clone();
         self.track = track;
         self.artist = artist;
         self.album = state.album.clone().unwrap_or_default();

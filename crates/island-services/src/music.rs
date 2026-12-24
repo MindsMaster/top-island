@@ -196,7 +196,6 @@ pub fn current_state() -> MusicState {
         track: Some(track),
         artist: (!r.artist.is_empty()).then_some(r.artist),
         album: r.album,
-        source_app_id: Some(src.source_app_id.clone()),
         song_id: src.song_id.as_ref().map(SongRef::key),
         position_ms: timeline.position_ms,
         anchor_epoch_ms: timeline.anchor_epoch_ms,
@@ -276,8 +275,6 @@ pub fn control(action: MusicAction) {
         MusicAction::Pause => Control::Pause,
         MusicAction::Next => Control::Next,
         MusicAction::Prev => Control::Prev,
-        // 音量另有 set_volume
-        MusicAction::Volume => return,
     });
 }
 

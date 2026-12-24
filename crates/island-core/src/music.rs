@@ -7,7 +7,6 @@ pub struct MusicState {
     pub track: Option<String>,
     pub artist: Option<String>,
     pub album: Option<String>,
-    pub source_app_id: Option<String>,
     /// 带曲库前缀 如 ncm:123
     pub song_id: Option<String>,
     pub position_ms: i64,
@@ -39,5 +38,4 @@ pub enum MusicAction {
     Pause,
     Next,
     Prev,
-    Volume,
 }
