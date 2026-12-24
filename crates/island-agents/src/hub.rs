@@ -87,7 +87,7 @@ impl AgentSession {
                 self.tool = field("tool");
                 self.detail = field("detail");
             }
-            // 收工后还会来一次
+            // 旧版接入程序收工后还会来一次
             "thinking" if self.phase != Phase::Idle => self.settle(Phase::Working),
             "waiting" => {
                 if self.phase == Phase::Idle {
