@@ -19,7 +19,6 @@ semver = "1"
 percent-encoding = "2"
 thiserror = "2"
 ureq = { version = "3", features = ["json", "platform-verifier"] }
-tungstenite = "0.30"
 flate2 = "1"
 winreg = "0.55"
 # implement 宏展开引用此名

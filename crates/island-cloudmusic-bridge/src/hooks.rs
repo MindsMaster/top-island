@@ -8,11 +8,10 @@ use windows::Win32::Foundation::HMODULE;
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
 
 use crate::cef::{
-    BorrowedCefString, CefApp, CefFrame, CefRenderProcessHandler, GetRenderProcessHandlerFn,
-    OnContextCreatedFn,
+    CefApp, CefFrame, CefRef, CefRenderProcessHandler, CefV8Context, CreateFunctionFn, Exports,
+    FreeStringFn, GetRenderProcessHandlerFn, OnContextCreatedFn, PostTaskFn, EXPORTS,
 };
-
-const BOOTSTRAP_JS: &str = include_str!("../js/bridge.js");
+use crate::page;
 
 type ExecuteProcessFn = unsafe extern "system" fn(*const c_void, *mut CefApp, *const c_void) -> i32;
 
@@ -93,6 +92,19 @@ fn export(module: HMODULE, name: PCSTR) -> Option<*const c_void> {
     unsafe { GetProcAddress(module, name) }.map(|f| f as *const c_void)
 }
 
+fn find_exports(module: HMODULE) -> Option<Exports> {
+    let create = export(module, s!("cef_v8value_create_function"))?;
+    let post = export(module, s!("cef_post_task"))?;
+    let free = export(module, s!("cef_string_userfree_utf16_free"))?;
+    unsafe {
+        Some(Exports {
+            create_function: std::mem::transmute::<*const c_void, CreateFunctionFn>(create),
+            post_task: std::mem::transmute::<*const c_void, PostTaskFn>(post),
+            free_string: std::mem::transmute::<*const c_void, FreeStringFn>(free),
+        })
+    }
+}
+
 fn do_install(module: HMODULE) -> InstallOutcome {
     if EXECUTE_PROCESS_DETOUR.get().is_some() {
         return InstallOutcome::Hooked;
@@ -103,9 +115,13 @@ fn do_install(module: HMODULE) -> InstallOutcome {
         return InstallOutcome::Incompatible { major };
     }
 
-    let Some(exec) = export(module, s!("cef_execute_process")) else {
+    let (Some(exec), Some(exports)) = (
+        export(module, s!("cef_execute_process")),
+        find_exports(module),
+    ) else {
         return InstallOutcome::Failed;
     };
+    let _ = EXPORTS.set(exports);
 
     unsafe {
         let exec_target: ExecuteProcessFn = std::mem::transmute(exec);
@@ -186,8 +202,10 @@ unsafe extern "system" fn hook_on_context_created(
     handler: *mut CefRenderProcessHandler,
     browser: *mut c_void,
     frame: *mut CefFrame,
-    context: *mut c_void,
+    context: *mut CefV8Context,
 ) {
+    // 原回调会消耗掉传入的引用
+    let kept = unsafe { (CefRef::share(frame), CefRef::share(context)) };
     // 让 NCM 先初始化完自己的上下文
     let orig = ORIG_ON_CONTEXT_CREATED.load(Ordering::Acquire);
     if orig != 0 {
@@ -197,29 +215,10 @@ unsafe extern "system" fn hook_on_context_created(
         }
     }
 
-    inject_bootstrap(frame);
-}
-
-/// 只注入主帧 非 orpheus 页面脚本自返
-fn inject_bootstrap(frame: *mut CefFrame) {
-    if frame.is_null() {
-        return;
-    }
-    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
-        let f = &*frame;
-        let Some(is_main) = f.is_main else { return };
-        if is_main(frame) == 0 {
-            return;
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if let (Some(frame), Some(context)) = &kept {
+            page::install(frame, context);
         }
-        let Some(execute) = f.execute_java_script else {
-            return;
-        };
-
-        let code = BorrowedCefString::new(BOOTSTRAP_JS);
-        let url = BorrowedCefString::new("topisland://bridge/bootstrap.js");
-        let code_cef = code.as_cef();
-        let url_cef = url.as_cef();
-        execute(frame, &code_cef, &url_cef, 0);
     }));
 }
 

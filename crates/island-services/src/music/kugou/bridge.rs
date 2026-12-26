@@ -5,19 +5,12 @@ use std::sync::{Arc, Mutex};
 
 use island_core::{LyricLine, LyricsData};
 
-use crate::music::bridge_server::{BridgeServer, Endpoint};
+use crate::music::bridge_server::BridgeServer;
 use crate::music::hash::content_hash;
 use serde_json::json;
 
 use crate::error::AppResult;
 use crate::music::provider::{Control, LocalLyrics, MusicProvider, ProviderState};
-
-/// 端口与 token 须与 island-kugou-bridge 一致
-const ENDPOINT: Endpoint = Endpoint {
-    name: "kugou-bridge",
-    port: 52848,
-    token: "top-island-kugou-bridge-v1",
-};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Progress {
@@ -46,7 +39,7 @@ impl KugouBridgeProvider {
         let on_frame = Arc::clone(&shared);
         let on_close = Arc::clone(&shared);
         let server = BridgeServer::start(
-            ENDPOINT,
+            island_pipe::KUGOU,
             move |frame| {
                 let mut s = on_frame.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(p) = parse_progress(frame) {
@@ -105,7 +98,7 @@ impl MusicProvider for KugouBridgeProvider {
             return Ok(false);
         };
         let frame = json!({ "type": "control", "action": "seek", "positionMs": ms.max(0) });
-        Ok(self.server.send(frame.to_string()))
+        Ok(self.server.send(&frame))
     }
 }
 
@@ -207,8 +200,8 @@ mod tests {
     }
 
     #[test]
-    fn hello_and_incomplete_frames_are_ignored() {
-        assert_eq!(parse(r#"{"type":"hello","token":"x"}"#), None);
+    fn unknown_and_incomplete_frames_are_ignored() {
+        assert_eq!(parse(r#"{"type":"hello"}"#), None);
         assert_eq!(parse(r#"{"type":"progress","positionMs":5}"#), None);
     }
 

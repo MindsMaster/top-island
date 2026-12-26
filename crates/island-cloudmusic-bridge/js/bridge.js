@@ -1,4 +1,4 @@
-// 注入网易云渲染进程 经本地 WebSocket 上报播放状态
+// 注入网易云渲染进程 经 page.rs 的 __topIslandSend 上报播放状态
 //
 // NCM 3.1 事件模型（3.1.39 实测）
 //   audioplayer.load(playId, ...)            call 比 onLoad 早
@@ -13,9 +13,6 @@
 // 曲目身份是 songId 即 playId 前缀 后缀是播放会话 seek 时会变 不算切歌
 (function () {
   'use strict';
-
-  var PORT = 52847;
-  var TOKEN = 'top-island-ncm-bridge-v1';
 
   if (!/^orpheus:\/\//.test(String(location.href))) return;
   if (window.__topIslandBridge) return;
@@ -150,59 +147,28 @@
     sendState();
   }
 
-  var ws = null;
-  var wsReady = false;
-  var reconnectTimer = null;
-
-  function connect() {
+  window.__topIslandReceive = function (text) {
     try {
-      ws = new WebSocket('ws://127.0.0.1:' + PORT + '/');
-    } catch (e) {
-      scheduleReconnect();
-      return;
-    }
-    ws.onopen = function () {
-      wsReady = true;
-      safeSend({ type: 'hello', token: TOKEN });
-      seedFromPlaybackInfo();
-      sendState();
-    };
-    ws.onmessage = function (ev) {
-      try {
-        handleControl(JSON.parse(ev.data));
-      } catch (e) {}
-    };
-    ws.onclose = function () {
-      wsReady = false;
-      ws = null;
-      scheduleReconnect();
-    };
-    ws.onerror = function () {
-      try {
-        ws.close();
-      } catch (e) {}
-    };
-  }
+      var msg = JSON.parse(text);
+      if (msg.type === 'open') report();
+      else handleControl(msg);
+    } catch (e) {}
+  };
 
-  function scheduleReconnect() {
-    if (reconnectTimer) return;
-    reconnectTimer = setTimeout(function () {
-      reconnectTimer = null;
-      connect();
-    }, 3000);
+  function report() {
+    seedFromPlaybackInfo();
+    sendState();
   }
 
   function safeSend(obj) {
-    if (!ws || !wsReady) return;
     try {
-      ws.send(JSON.stringify(obj));
+      window.__topIslandSend(JSON.stringify(obj));
     } catch (e) {}
   }
 
   function sendState() {
     safeSend({
       type: 'state',
-      token: TOKEN,
       songId: cur.songId,
       playId: cur.playId,
       title: cur.title,
@@ -356,11 +322,15 @@
   }
 
   var tries = 0;
+  var started = false;
   var timer = setInterval(function () {
     tries++;
     if (window.channel) {
       hookChannel(window.channel);
-      if (!ws && !reconnectTimer) connect();
+      if (!started) {
+        started = true;
+        report();
+      }
     }
     if (tries > 240) clearInterval(timer);
   }, 500);

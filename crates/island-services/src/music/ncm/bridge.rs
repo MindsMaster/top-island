@@ -1,6 +1,6 @@
 //! 网易云 bridge 协议须与 bridge.js 同步
 //! bridge → 岛 `{type:"state", songId, playId, title, artist, album, coverUrl,
-//!   durationMs, positionMs, anchorEpochMs, playing}` 首帧带 token
+//!   durationMs, positionMs, anchorEpochMs, playing}`
 //! 岛 → bridge `{type:"control", action:"play"|"pause"|"seek", positionMs?}`
 
 use std::sync::{Arc, Mutex};
@@ -10,17 +10,10 @@ use serde_json::json;
 
 use crate::clock::now_ms;
 use crate::error::AppResult;
-use crate::music::bridge_server::{BridgeServer, Endpoint};
+use crate::music::bridge_server::BridgeServer;
 use crate::music::catalog::{Catalog, SongRef};
 use crate::music::provider::{Control, MusicProvider, ProviderState};
 use crate::music::smtc::SMTC;
-
-/// 端口与 token 须与 bridge.js 一致
-const ENDPOINT: Endpoint = Endpoint {
-    name: "ncm-bridge",
-    port: 52847,
-    token: "top-island-ncm-bridge-v1",
-};
 
 const CLAIMS: &str = "cloudmusic";
 
@@ -36,7 +29,7 @@ impl NcmBridgeProvider {
         let on_frame_state = Arc::clone(&state);
         let on_close_state = Arc::clone(&state);
         let server = BridgeServer::start(
-            ENDPOINT,
+            island_pipe::NETEASE,
             move |frame| {
                 if frame.get("type").and_then(|t| t.as_str()) != Some("state") {
                     return false;
@@ -87,7 +80,7 @@ impl MusicProvider for NcmBridgeProvider {
             Control::Next => return Ok(!has_session() && press_thumb(302)),
             Control::Prev => return Ok(!has_session() && press_thumb(300)),
         };
-        Ok(self.server.send(frame.to_string()))
+        Ok(self.server.send(&frame))
     }
 }
 

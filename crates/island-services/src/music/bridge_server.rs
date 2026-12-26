@@ -1,14 +1,10 @@
-//! 与注入组件约定首帧带 token
+//! 管道上每行一条 JSON
 
-use std::collections::VecDeque;
-use std::io::ErrorKind;
-use std::net::{Ipv4Addr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::io::{BufRead, BufReader, ErrorKind, Write};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use tungstenite::handshake::server::{Callback, ErrorResponse, Request, Response};
-use tungstenite::Message;
+use island_pipe::{Listener, Pipe};
 
 const RETRY_EVERY: Duration = if cfg!(test) {
     Duration::from_millis(400)
@@ -17,44 +13,50 @@ const RETRY_EVERY: Duration = if cfg!(test) {
 };
 
 const ACCEPT_EVERY: Duration = Duration::from_millis(200);
+const WRITE_TIMEOUT: Duration = Duration::from_secs(1);
 
-#[derive(Debug, Clone, Copy)]
-pub struct Endpoint {
-    pub name: &'static str,
-    /// 须与注入组件一致
-    pub port: u16,
-    pub token: &'static str,
+#[derive(Debug, Default)]
+struct State {
+    wanted: bool,
+    conn: Option<Pipe>,
 }
 
 #[derive(Debug, Default)]
 struct Shared {
-    connected: AtomicBool,
-    outbox: Mutex<VecDeque<String>>,
-    wanted: Mutex<bool>,
+    state: Mutex<State>,
     switched: Condvar,
 }
 
 impl Shared {
+    fn state(&self) -> std::sync::MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     fn wait_on(&self) {
-        let wanted = self.wanted.lock().unwrap_or_else(|e| e.into_inner());
         let _on = self
             .switched
-            .wait_while(wanted, |on| !*on)
+            .wait_while(self.state(), |s| !s.wanted)
             .unwrap_or_else(|e| e.into_inner());
     }
 
-    /// 期间关掉返回真
-    fn wait_off(&self, timeout: Duration) -> bool {
-        let wanted = self.wanted.lock().unwrap_or_else(|e| e.into_inner());
-        let (wanted, _) = self
+    fn wait_off(&self, timeout: Duration) {
+        let _off = self
             .switched
-            .wait_timeout_while(wanted, timeout, |on| *on)
+            .wait_timeout_while(self.state(), timeout, |s| s.wanted)
             .unwrap_or_else(|e| e.into_inner());
-        !*wanted
     }
 
-    fn wanted(&self) -> bool {
-        *self.wanted.lock().unwrap_or_else(|e| e.into_inner())
+    /// 期间关掉返回假
+    fn connect(&self, pipe: &Pipe) -> bool {
+        let Ok(mut conn) = pipe.try_clone() else {
+            return false;
+        };
+        conn.set_write_timeout(Some(WRITE_TIMEOUT));
+        let mut state = self.state();
+        if state.wanted {
+            state.conn = Some(conn);
+        }
+        state.wanted
     }
 }
 
@@ -66,271 +68,126 @@ pub struct BridgeServer {
 impl BridgeServer {
     /// on_frame 返回真才通知 on_change
     pub fn start(
-        endpoint: Endpoint,
+        service: &str,
         on_frame: impl Fn(&serde_json::Value) -> bool + Send + 'static,
         on_close: impl Fn() + Send + 'static,
         on_change: fn(),
     ) -> Self {
         let shared = Arc::new(Shared::default());
         let server_shared = Arc::clone(&shared);
-        let name = endpoint.name;
+        let name = format!("{service}-bridge");
+        let service = service.to_string();
         if let Err(e) = std::thread::Builder::new()
-            .name(name.into())
-            .spawn(move || serve(endpoint, &server_shared, on_frame, on_close, on_change))
+            .name(name.clone())
+            .spawn(move || serve(&service, &server_shared, on_frame, on_close, on_change))
         {
-            eprintln!("[{name}] WS 服务端线程启动失败: {e}");
+            eprintln!("[{name}] 服务端线程启动失败: {e}");
         }
         Self { shared }
     }
 
     pub fn set_wanted(&self, on: bool) {
-        *self.shared.wanted.lock().unwrap_or_else(|e| e.into_inner()) = on;
+        let mut state = self.shared.state();
+        state.wanted = on;
+        if let Some(conn) = state.conn.as_ref().filter(|_| !on) {
+            conn.shutdown();
+        }
         self.shared.switched.notify_all();
     }
 
     pub fn is_connected(&self) -> bool {
-        self.shared.connected.load(Ordering::Acquire)
+        self.shared.state().conn.is_some()
     }
 
-    pub fn send(&self, frame: String) -> bool {
-        if !self.is_connected() {
+    pub fn send(&self, frame: &serde_json::Value) -> bool {
+        let mut state = self.shared.state();
+        let Some(conn) = &mut state.conn else {
             return false;
-        }
-        self.shared
-            .outbox
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push_back(frame);
-        true
-    }
-}
-
-/// WebSocket 不受 CORS 约束 任意网页都能连本机
-struct RefuseWebOrigin;
-
-impl Callback for RefuseWebOrigin {
-    fn on_request(self, req: &Request, resp: Response) -> Result<Response, ErrorResponse> {
-        if let Some(origin) = req.headers().get("origin") {
-            let o = origin.to_str().unwrap_or("");
-            if o.starts_with("http://") || o.starts_with("https://") {
-                let refused = tungstenite::http::Response::builder()
-                    .status(tungstenite::http::StatusCode::FORBIDDEN)
-                    .body(Some("origin not allowed".to_string()))
-                    .expect("build refuse response");
-                return Err(refused);
-            }
-        }
-        Ok(resp)
+        };
+        conn.write_all(format!("{frame}\n").as_bytes()).is_ok()
     }
 }
 
 /// 串行单连接 只有一个宿主进程会连
 fn serve(
-    endpoint: Endpoint,
+    service: &str,
     shared: &Shared,
     on_frame: impl Fn(&serde_json::Value) -> bool,
     on_close: impl Fn(),
     on_change: fn(),
 ) {
-    let name = endpoint.name;
     let mut reported = false;
     loop {
         shared.wait_on();
-        let listener = match listen(endpoint.port) {
+        let mut listener = match Listener::bind(service) {
             Ok(l) => l,
             Err(e) => {
                 if !std::mem::replace(&mut reported, true) {
-                    eprintln!("[{name}] 绑定 127.0.0.1:{} 失败: {e}", endpoint.port);
+                    eprintln!("[{service}-bridge] 监听管道失败: {e}");
                 }
                 shared.wait_off(RETRY_EVERY);
                 continue;
             }
         };
-        while !shared.wait_off(ACCEPT_EVERY) {
-            match listener.accept() {
-                Ok((tcp, _)) => {
-                    // panic 只断本连接 线程死了永久失联
-                    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        handle_conn(endpoint, shared, tcp, &on_frame, on_change)
-                    }));
-                    if r.is_err() {
-                        eprintln!("[{name}] 连接处理 panic，已断开该连接");
-                    }
-                }
-                Err(e) if e.kind() == ErrorKind::WouldBlock => continue,
-                Err(e) => eprintln!("[{name}] 接受连接失败: {e}"),
-            }
-            let was_connected = shared.connected.swap(false, Ordering::AcqRel);
-            shared
-                .outbox
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .clear();
-            if was_connected {
-                on_close();
-                on_change();
-            }
-        }
-    }
-}
-
-fn listen(port: u16) -> std::io::Result<TcpListener> {
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
-    listener.set_nonblocking(true)?;
-    Ok(listener)
-}
-
-fn handle_conn(
-    endpoint: Endpoint,
-    shared: &Shared,
-    tcp: TcpStream,
-    on_frame: &impl Fn(&serde_json::Value) -> bool,
-    on_change: fn(),
-) {
-    let name = endpoint.name;
-    // 非阻塞随监听套接字继承
-    // 读超时让循环能发 outbox WouldBlock 时 tungstenite 保留半包
-    if let Err(e) = tcp
-        .set_nonblocking(false)
-        .and_then(|()| tcp.set_read_timeout(Some(Duration::from_millis(150))))
-    {
-        eprintln!("[{name}] 设置读超时失败: {e}");
-        return;
-    }
-    let mut ws = match tungstenite::accept_hdr(tcp, RefuseWebOrigin) {
-        Ok(ws) => ws,
-        Err(e) => {
-            eprintln!("[{name}] WebSocket 握手失败: {e}");
-            return;
-        }
-    };
-
-    let mut authed = false;
-    // 未鉴权连接不得久占唯一连接位
-    let auth_deadline = Instant::now() + Duration::from_secs(5);
-    while shared.wanted() {
-        loop {
-            let next = shared
-                .outbox
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .pop_front();
-            let Some(text) = next else { break };
-            if ws.send(Message::text(text)).is_err() {
-                return;
-            }
-        }
-
-        if !authed && Instant::now() >= auth_deadline {
-            return;
-        }
-
-        match ws.read() {
-            Ok(Message::Text(text)) => {
-                let Some(frame) = authenticate(text.as_str(), &mut authed, endpoint.token) else {
+        while shared.state().wanted {
+            let pipe = match listener.accept(Some(ACCEPT_EVERY)) {
+                Ok(pipe) => pipe,
+                Err(e) if e.kind() == ErrorKind::TimedOut => continue,
+                Err(e) => {
+                    eprintln!("[{service}-bridge] 接受连接失败: {e}");
+                    shared.wait_off(ACCEPT_EVERY);
                     continue;
-                };
-                shared.connected.store(true, Ordering::Release);
-                if on_frame(&frame) {
-                    on_change();
                 }
+            };
+            if !shared.connect(&pipe) {
+                continue;
             }
-            Ok(Message::Ping(payload)) => {
-                let _ = ws.send(Message::Pong(payload));
+            // panic 只断本连接 线程死了永久失联
+            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                read_frames(pipe, &on_frame, on_change);
+            }));
+            if r.is_err() {
+                eprintln!("[{service}-bridge] 连接处理 panic，已断开该连接");
             }
-            Ok(Message::Close(_)) => return,
-            Ok(_) => {}
-            Err(tungstenite::Error::Io(e))
-                if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
-            Err(_) => return,
+            shared.state().conn = None;
+            on_close();
+            on_change();
         }
     }
 }
 
-/// 未鉴权或非 JSON 返回 None
-fn authenticate(text: &str, authed: &mut bool, token: &str) -> Option<serde_json::Value> {
-    let v = serde_json::from_str::<serde_json::Value>(text).ok()?;
-    if !*authed {
-        if v.get("token").and_then(|t| t.as_str()) != Some(token) {
-            return None;
+fn read_frames(pipe: Pipe, on_frame: &impl Fn(&serde_json::Value) -> bool, on_change: fn()) {
+    for line in BufReader::new(pipe).split(b'\n') {
+        let Ok(line) = line else { return };
+        if serde_json::from_slice(&line).is_ok_and(|frame| on_frame(&frame)) {
+            on_change();
         }
-        *authed = true;
     }
-    Some(v)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::{json, Value};
+    use std::sync::mpsc::{channel, Receiver};
+    use std::time::Instant;
 
-    const TOKEN: &str = "test-token";
+    const WAIT: Duration = Duration::from_secs(3);
 
-    #[test]
-    fn frames_without_token_are_rejected_until_authed() {
-        let mut authed = false;
-        assert!(authenticate(r#"{"type":"state"}"#, &mut authed, TOKEN).is_none());
-        assert!(!authed);
-        assert!(authenticate(r#"{"type":"hello","token":"wrong"}"#, &mut authed, TOKEN).is_none());
-        assert!(!authed);
+    fn start(name: &str) -> (String, BridgeServer, Receiver<Value>) {
+        let service = format!("test-{name}-{}", std::process::id());
+        let (tx, rx) = channel();
+        let on_frame = move |frame: &Value| tx.send(frame.clone()).is_ok();
+        let server = BridgeServer::start(&service, on_frame, || {}, || {});
+        (service, server, rx)
     }
 
-    #[test]
-    fn token_authenticates_then_later_frames_pass() {
-        let mut authed = false;
-        let hello = format!(r#"{{"type":"hello","token":"{TOKEN}"}}"#);
-        assert!(authenticate(&hello, &mut authed, TOKEN).is_some());
-        assert!(authed);
-        let v = authenticate(r#"{"type":"state","positionMs":5}"#, &mut authed, TOKEN).unwrap();
-        assert_eq!(v["positionMs"], 5);
-    }
-
-    fn start(port: u16) -> BridgeServer {
-        let endpoint = Endpoint {
-            name: "test-bridge",
-            port,
-            token: TOKEN,
-        };
-        BridgeServer::start(endpoint, |_| false, || {}, || {})
-    }
-
-    fn occupied() -> (TcpListener, u16) {
-        let taken = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let port = taken.local_addr().unwrap().port();
-        (taken, port)
-    }
-
-    fn listening(port: u16) -> bool {
-        TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_err()
-    }
-
-    #[test]
-    fn taken_port_is_retried() {
-        let (taken, port) = occupied();
-        let server = start(port);
-        server.set_wanted(true);
-        std::thread::sleep(RETRY_EVERY / 2);
-        drop(taken);
-        std::thread::sleep(RETRY_EVERY * 3);
-        assert!(listening(port));
-    }
-
-    #[test]
-    fn retry_stops_while_unwanted() {
-        let (taken, port) = occupied();
-        let server = start(port);
-        server.set_wanted(true);
-        std::thread::sleep(RETRY_EVERY / 2);
-        server.set_wanted(false);
-        drop(taken);
-        std::thread::sleep(RETRY_EVERY * 3);
-        assert!(!listening(port));
-        server.set_wanted(true);
-        std::thread::sleep(RETRY_EVERY / 2);
-        assert!(listening(port));
+    fn listening(service: &str) -> bool {
+        Listener::bind(service).is_err()
     }
 
     fn eventually(done: impl Fn() -> bool) -> bool {
-        let deadline = Instant::now() + Duration::from_secs(3);
+        let deadline = Instant::now() + WAIT;
         while !done() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(20));
         }
@@ -338,27 +195,61 @@ mod tests {
     }
 
     #[test]
-    fn switching_off_drops_the_connection_until_switched_on_again() {
-        let (taken, port) = occupied();
+    fn taken_pipe_is_retried() {
+        let (service, server, _rx) = start("retry");
+        let taken = Listener::bind(&service).unwrap();
+        server.set_wanted(true);
+        std::thread::sleep(RETRY_EVERY / 2);
         drop(taken);
-        let server = start(port);
-        assert!(!eventually(|| listening(port)));
+        std::thread::sleep(RETRY_EVERY * 3);
+        assert!(listening(&service));
+    }
+
+    #[test]
+    fn retry_stops_while_unwanted() {
+        let (service, server, _rx) = start("unwanted");
+        let taken = Listener::bind(&service).unwrap();
+        server.set_wanted(true);
+        std::thread::sleep(RETRY_EVERY / 2);
+        server.set_wanted(false);
+        drop(taken);
+        std::thread::sleep(RETRY_EVERY * 3);
+        assert!(!listening(&service));
+        server.set_wanted(true);
+        std::thread::sleep(RETRY_EVERY / 2);
+        assert!(listening(&service));
+    }
+
+    #[test]
+    fn switching_off_drops_the_connection_until_switched_on_again() {
+        let (service, server, _rx) = start("switch");
         for _ in 0..2 {
+            assert!(!listening(&service));
             server.set_wanted(true);
-            assert!(eventually(|| listening(port)));
-            let (mut ws, _) = tungstenite::connect(format!("ws://127.0.0.1:{port}/")).unwrap();
-            let hello = format!(r#"{{"type":"hello","token":"{TOKEN}"}}"#);
-            ws.send(Message::text(hello)).unwrap();
+            assert!(eventually(|| listening(&service)));
+            let pipe = Pipe::connect(&service, WAIT).unwrap();
             assert!(eventually(|| server.is_connected()));
             server.set_wanted(false);
-            assert!(eventually(|| !server.is_connected() && !listening(port)));
-            assert!(ws.read().is_err());
+            let left = BufReader::new(pipe).lines().next();
+            assert!(left.is_none_or(|line| line.is_err()));
+            assert!(eventually(|| !server.is_connected() && !listening(&service)));
         }
     }
 
     #[test]
-    fn malformed_json_is_dropped() {
-        let mut authed = true;
-        assert!(authenticate("not json", &mut authed, TOKEN).is_none());
+    fn frames_go_both_ways_and_malformed_ones_are_dropped() {
+        let (service, server, rx) = start("frames");
+        assert!(!server.send(&json!({})));
+        server.set_wanted(true);
+        assert!(eventually(|| listening(&service)));
+        let mut pipe = Pipe::connect(&service, WAIT).unwrap();
+        pipe.write_all("not json\n{\"title\":\"洗牌\"}\n".as_bytes())
+            .unwrap();
+        assert_eq!(rx.recv_timeout(WAIT).unwrap()["title"], "洗牌");
+        let seek = json!({ "type": "control", "action": "seek" });
+        assert!(server.send(&seek));
+        let line = BufReader::new(pipe).lines().next().unwrap().unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&line).unwrap(), seek);
+        assert!(eventually(|| !server.is_connected()));
     }
 }
