@@ -9,6 +9,7 @@ island-core = { path = "../island-core" }
 island-state = { path = "../island-state" }
 island-agents = { path = "../island-agents" }
 island-pipe = { path = "../island-pipe" }
+island-bridge-id = { path = "../island-bridge-id" }
 island-windows = { path = "../island-windows" }
 island-wechat = { path = "../island-wechat" }
 serde = { version = "1", features = ["derive"] }

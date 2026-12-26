@@ -1,0 +1,8 @@
+[package]
+name = "island-bridge-id"
+description = "Identifies a player bridge by its sources, so rebuilding alone never counts as a change."
+version.workspace = true
+edition.workspace = true
+
+[lints]
+workspace = true

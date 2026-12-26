@@ -543,7 +543,13 @@ impl Deployer {
         }
         Ok(
             match std::fs::read_to_string(dir.join(self.target.marker)) {
-                Ok(marker) if marker.trim() == content_hash(&proxy) => DeployClass::OursStale,
+                Ok(marker) if marker.trim() == content_hash(&proxy) => {
+                    if same_bridge(&proxy, self.target.payload) {
+                        DeployClass::OursCurrent
+                    } else {
+                        DeployClass::OursStale
+                    }
+                }
                 _ => DeployClass::Foreign,
             },
         )
@@ -552,6 +558,12 @@ impl Deployer {
     fn running(&self) -> Option<Running> {
         oldest(self.target.exe)
     }
+}
+
+/// 每次编译字节都不同 不能直接比
+fn same_bridge(a: &[u8], b: &[u8]) -> bool {
+    let id = island_bridge_id::read(a);
+    id.is_some() && id == island_bridge_id::read(b)
 }
 
 /// 子进程同名 取最老
@@ -933,6 +945,42 @@ mod tests {
         deployer.revert();
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn rebuilt_bridge_is_left_in_place() {
+        let deployer = Deployer::new(Target {
+            tag: "test",
+            exe: "top-island-no-such.exe",
+            proxy: "version.dll",
+            backup: None,
+            staged: "version.dll.new",
+            marker: "version.dll.topisland",
+            payload: b"new build top-island-bridge:0123456789abcdef",
+            locate: |_| None,
+        });
+        let dir = std::env::temp_dir().join(format!("top-island-rebuilt-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let classify = |proxy: &[u8]| {
+            std::fs::write(dir.join("version.dll"), proxy).unwrap();
+            std::fs::write(dir.join("version.dll.topisland"), content_hash(proxy)).unwrap();
+            deployer.classify(&dir).unwrap()
+        };
+        let rebuilt = classify(b"old build top-island-bridge:0123456789abcdef");
+        let changed = classify(b"old build top-island-bridge:fedcba9876543210");
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(rebuilt, DeployClass::OursCurrent);
+        assert_eq!(changed, DeployClass::OursStale);
+    }
+
+    #[test]
+    fn embedded_bridges_carry_an_id() {
+        for dll in [
+            include_bytes!(env!("NCM_BRIDGE_DLL")).as_slice(),
+            include_bytes!(env!("KUGOU_BRIDGE_DLL")).as_slice(),
+        ] {
+            assert!(dll.is_empty() || island_bridge_id::read(dll).is_some());
+        }
     }
 
     #[test]

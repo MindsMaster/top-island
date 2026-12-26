@@ -3100,9 +3100,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "island-bridge-id"
+version = "0.1.0"
+
+[[package]]
 name = "island-cloudmusic-bridge"
 version = "0.1.0"
 dependencies = [
+ "island-bridge-id",
  "island-pipe",
  "retour",
  "serde_json",
@@ -3121,6 +3126,7 @@ dependencies = [
 name = "island-kugou-bridge"
 version = "0.1.0"
 dependencies = [
+ "island-bridge-id",
  "island-pipe",
  "retour",
  "serde_json",
@@ -3141,6 +3147,7 @@ dependencies = [
  "base64 0.22.1",
  "flate2",
  "island-agents",
+ "island-bridge-id",
  "island-core",
  "island-pipe",
  "island-state",

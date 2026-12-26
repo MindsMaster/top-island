@@ -18,6 +18,10 @@ use windows::Win32::System::Threading::GetCurrentProcessId;
 
 const DLL_PROCESS_ATTACH: u32 = 1;
 
+/// 岛在文件里查找 见 sideload.rs
+#[no_mangle]
+pub static TOP_ISLAND_BRIDGE_ID: &str = env!("BRIDGE_ID");
+
 /// 纯 jmp 不动寄存器与栈
 mod trampolines {
     use super::AtomicUsize;
