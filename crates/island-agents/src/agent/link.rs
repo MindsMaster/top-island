@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -32,6 +33,7 @@ struct Shared {
     access: Mutex<Option<AgentsConfig>>,
     known: Condvar,
     calls: Mutex<HashMap<u64, Sender<Value>>>,
+    online: AtomicBool,
 }
 
 #[derive(Debug)]
@@ -85,6 +87,7 @@ impl Link {
                     Some(Msg::Lost(n)) => {
                         if n == round {
                             conn = None;
+                            shared.online.store(false, Ordering::Release);
                         }
                         None
                     }
@@ -102,6 +105,7 @@ impl Link {
                     match conn.as_ref().and_then(|c| c.try_clone().ok()) {
                         Some(c) => {
                             round += 1;
+                            shared.online.store(true, Ordering::Release);
                             listen(c, round, tx.clone(), Arc::clone(&shared), on_access);
                         }
                         None => shared.settle_access(),
@@ -126,6 +130,7 @@ impl Link {
                     if let Some(c) = conn.take() {
                         c.shutdown();
                     }
+                    shared.online.store(false, Ordering::Release);
                     lock(&shared.calls).remove(&frame["id"].as_u64().unwrap_or_default());
                 }
             }
@@ -139,6 +144,10 @@ impl Link {
 
     pub fn send(&self, frame: Value) {
         let _ = self.tx.send(Msg::Frame(frame));
+    }
+
+    pub fn online(&self) -> bool {
+        self.shared.online.load(Ordering::Acquire)
     }
 
     /// 岛没开时按关闭算

@@ -228,7 +228,8 @@ fn island_started_later_knows_when_the_report_was_made() {
         let reply = agent.call("report_progress", args);
         reply["content"][0]["text"].as_str().unwrap().to_string()
     };
-    assert_eq!(report(json!({ "stages": ["a"], "step": 1 })), "ok");
+    let reply = report(json!({ "stages": ["a"], "step": 1 }));
+    assert!(reply.starts_with("Not shown yet"), "{reply}");
     std::thread::sleep(Duration::from_millis(10));
     let started = now_ms();
     let (_server, rx) = island_at(&pipe, AgentsConfig::default());

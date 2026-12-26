@@ -10,6 +10,8 @@ use crate::session::{Session, FINISH_HINT};
 
 const NOT_RUNNING: &str = "Top Island is not running or did not answer. \
 If this was an edit, read the planner again before retrying.";
+const OFFLINE: &str = "Not shown yet: Top Island is not running. \
+Carry on with the work and report as usual; the latest report appears once it starts.";
 const PROTOCOL: &str = "2025-06-18";
 const INSTRUCTIONS: &str = include_str!("instructions.txt");
 
@@ -98,7 +100,14 @@ fn handle(
                 Some("report_progress") => {
                     // Claude Code 专有
                     let call = params["_meta"]["claudecode/toolUseId"].as_str();
-                    session.on_report(args, call, Instant::now())
+                    let mut outcome = session.on_report(args, call, Instant::now());
+                    if outcome.frame.is_some() && !link.online() {
+                        outcome.reply = match outcome.reply.as_str() {
+                            "ok" => OFFLINE.into(),
+                            more => format!("{OFFLINE} {more}"),
+                        };
+                    }
+                    outcome
                 }
                 Some(name @ ("read_planner" | "edit_planner")) => {
                     let reply = link.call(name, args);
