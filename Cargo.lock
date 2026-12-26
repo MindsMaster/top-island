@@ -3099,6 +3099,7 @@ name = "island-agents"
 version = "0.1.0"
 dependencies = [
  "island-core",
+ "island-pipe",
  "serde",
  "serde_json",
  "windows 0.61.3",
@@ -3131,6 +3132,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "island-pipe"
+version = "0.1.0"
+dependencies = [
+ "windows 0.61.3",
+]
+
+[[package]]
 name = "island-services"
 version = "0.1.0"
 dependencies = [
@@ -3138,6 +3146,7 @@ dependencies = [
  "flate2",
  "island-agents",
  "island-core",
+ "island-pipe",
  "island-state",
  "island-wechat",
  "island-windows",

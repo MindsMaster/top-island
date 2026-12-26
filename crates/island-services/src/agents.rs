@@ -1,3 +1,4 @@
+use std::io;
 use std::net::{Ipv4Addr, TcpListener};
 use std::path::PathBuf;
 use std::sync::{Mutex, Once, OnceLock};
@@ -5,6 +6,7 @@ use std::time::Duration;
 
 use island_agents::{setup, AgentSession, AgentTool, Host, PlannerCall, Server, PORT};
 use island_core::{AgentAccess, AgentsConfig, AppSettings};
+use island_pipe::Listener;
 
 use crate::error::{AppError, AppResult};
 use crate::event::{self, Event};
@@ -19,7 +21,7 @@ const RETRY_EVERY: Duration = if cfg!(test) {
     Duration::from_secs(30)
 };
 
-/// 端口被占时为空
+/// 管道被占时为空
 static SERVER: OnceLock<Server> = OnceLock::new();
 static ACCESS: Mutex<AgentsConfig> = Mutex::new(AgentsConfig {
     tasks: AgentAccess::Off,
@@ -40,14 +42,17 @@ pub fn sync(settings: &AppSettings) {
             server.set_access(*access);
         }
     }
-    START.call_once(|| listen(PORT, start));
+    START.call_once(|| listen("管道", || Listener::bind(island_pipe::AGENTS), start));
 }
 
-fn listen(port: u16, ready: impl FnOnce(TcpListener) + Send + 'static) {
-    let bind = move || TcpListener::bind((Ipv4Addr::LOCALHOST, port));
+fn listen<L>(
+    what: &str,
+    bind: impl Fn() -> io::Result<L> + Send + 'static,
+    ready: impl FnOnce(L) + Send + 'static,
+) {
     match bind() {
         Ok(listener) => return ready(listener),
-        Err(e) => eprintln!("[agents] 绑定 127.0.0.1:{port} 失败: {e}"),
+        Err(e) => eprintln!("[agents] 监听{what}失败: {e}"),
     }
     let retry = move || loop {
         std::thread::sleep(RETRY_EVERY);
@@ -63,7 +68,7 @@ fn listen(port: u16, ready: impl FnOnce(TcpListener) + Send + 'static) {
     }
 }
 
-fn start(listener: TcpListener) {
+fn start(listener: Listener) {
     // 复制过提示词的才更新
     if dir().is_ok_and(|d| d.exists()) {
         std::thread::spawn(|| {
@@ -76,9 +81,14 @@ fn start(listener: TcpListener) {
         .and_then(|v| serde_json::from_value(v).ok())
         .unwrap_or_default();
     let access = ACCESS.lock().unwrap_or_else(|e| e.into_inner());
-    let server = Server::start(listener, *access, known, Relay);
+    let server = SERVER.get_or_init(|| Server::new(*access, known, Relay));
     event::emit(Event::AgentTools(server.tools()));
-    let _ = SERVER.set(server);
+    server.listen(listener);
+    listen(
+        "旧版端口",
+        || TcpListener::bind((Ipv4Addr::LOCALHOST, PORT)),
+        |listener| server.listen_tcp(listener),
+    );
 }
 
 struct Relay;
@@ -116,7 +126,7 @@ fn install() -> AppResult<PathBuf> {
 
 pub fn copy_prompt() -> AppResult<()> {
     if server().is_none() {
-        return Err(format!("error.io: 端口 {PORT} 被占用").into());
+        return Err("error.io: 接入管道被占用".into());
     }
     let dir = install()?;
     crate::clipboard::write(&setup::prompt(&dir))
@@ -128,14 +138,14 @@ mod tests {
     use std::sync::mpsc::channel;
 
     #[test]
-    fn taken_port_is_retried_until_free() {
-        let taken = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let port = taken.local_addr().unwrap().port();
+    fn taken_pipe_is_retried_until_free() {
+        let name = format!("test-agents-retry-{}", std::process::id());
+        let taken = Listener::bind(&name).unwrap();
         let (tx, rx) = channel();
-        listen(port, move |listener| tx.send(listener).unwrap());
+        let bind = move || Listener::bind(&name);
+        listen("管道", bind, move |listener| tx.send(listener).unwrap());
         assert!(rx.recv_timeout(RETRY_EVERY * 3).is_err());
         drop(taken);
-        let listener = rx.recv_timeout(RETRY_EVERY * 5).unwrap();
-        assert_eq!(listener.local_addr().unwrap().port(), port);
+        rx.recv_timeout(RETRY_EVERY * 5).unwrap();
     }
 }

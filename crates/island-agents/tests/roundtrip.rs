@@ -1,7 +1,7 @@
 use std::io::{BufRead, BufReader, Write};
-use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream};
+use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
-use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -10,6 +10,7 @@ use island_agents::hub::Phase;
 use island_agents::server::now_ms;
 use island_agents::{setup, AgentSession, AgentTool, Host, PlannerCall, Server, TOKEN};
 use island_core::{AgentAccess, AgentsConfig};
+use island_pipe::{Listener, Pipe};
 use serde_json::{json, Value};
 
 const EXE: &str = env!("CARGO_BIN_EXE_top-island-agent");
@@ -36,61 +37,78 @@ impl Host for Probe {
     }
 }
 
-fn island(access: AgentsConfig) -> (Server, Receiver<Seen>, u16) {
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-    let port = listener.local_addr().unwrap().port();
+fn unused() -> String {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    format!("test-{}-{n}", std::process::id())
+}
+
+fn island(access: AgentsConfig) -> (Server, Receiver<Seen>, String) {
+    let pipe = unused();
+    let (server, rx) = island_at(&pipe, access);
+    (server, rx, pipe)
+}
+
+fn island_at(pipe: &str, access: AgentsConfig) -> (Server, Receiver<Seen>) {
     let (tx, rx) = channel();
-    (
-        Server::start(listener, access, Vec::new(), Probe(tx)),
-        rx,
-        port,
-    )
+    let server = Server::new(access, Vec::new(), Probe(tx));
+    server.listen(Listener::bind(pipe).unwrap());
+    (server, rx)
 }
 
 struct Relay {
-    port: u16,
-    island: Arc<AtomicU16>,
-    streams: Arc<Mutex<Vec<TcpStream>>>,
+    pipe: String,
+    island: Arc<Mutex<String>>,
+    streams: Arc<Mutex<Vec<Pipe>>>,
 }
 
 impl Relay {
-    fn start(island: u16) -> Self {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    fn start(island: &str) -> Self {
+        let pipe = unused();
+        let mut listener = Listener::bind(&pipe).unwrap();
         let relay = Self {
-            port: listener.local_addr().unwrap().port(),
-            island: Arc::new(island.into()),
+            pipe,
+            island: Arc::new(Mutex::new(island.into())),
             streams: Arc::default(),
         };
         let (island, streams) = (relay.island.clone(), relay.streams.clone());
         std::thread::spawn(move || {
-            for agent in listener.incoming().flatten() {
-                let port = island.load(Ordering::SeqCst);
-                let island = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
-                for (from, to) in [(&agent, &island), (&island, &agent)] {
-                    let (mut from, mut to) = (from.try_clone().unwrap(), to.try_clone().unwrap());
-                    std::thread::spawn(move || {
-                        let _ = std::io::copy(&mut from, &mut to);
-                        let _ = to.shutdown(Shutdown::Both);
+            while let Ok(agent) = listener.accept(None) {
+                let island = Pipe::connect(&island.lock().unwrap(), WAIT).unwrap();
+                let kept = [&agent, &island].map(|p| p.try_clone().unwrap());
+                streams.lock().unwrap().extend(kept);
+                let streams = streams.clone();
+                std::thread::spawn(move || {
+                    std::thread::scope(|scope| {
+                        for (from, to) in [(&agent, &island), (&island, &agent)] {
+                            let (mut from, mut to) =
+                                (from.try_clone().unwrap(), to.try_clone().unwrap());
+                            scope.spawn(move || {
+                                let _ = std::io::copy(&mut from, &mut to);
+                                to.shutdown();
+                            });
+                        }
                     });
-                }
-                streams.lock().unwrap().extend([agent, island]);
+                    // 留着副本对方就不知道已断
+                    streams.lock().unwrap().clear();
+                });
             }
         });
         relay
     }
 
-    fn cut(&self, island: u16) {
-        self.island.store(island, Ordering::SeqCst);
+    fn cut(&self, island: &str) {
+        *self.island.lock().unwrap() = island.into();
         for stream in self.streams.lock().unwrap().drain(..) {
-            let _ = stream.shutdown(Shutdown::Both);
+            stream.shutdown();
         }
     }
 }
 
-fn run_hook(port: u16, event: &str) {
+fn run_hook(pipe: &str, event: &str) {
     let hook = Command::new(EXE)
         .args(["hook", event])
-        .env("TOP_ISLAND_PORT", port.to_string())
+        .env("TOP_ISLAND_PIPE", pipe)
         .output()
         .unwrap();
     assert_eq!(String::from_utf8_lossy(&hook.stdout).trim(), "{}");
@@ -118,10 +136,10 @@ struct Agent {
 }
 
 impl Agent {
-    fn start(exe: &str, port: u16, args: &[&str]) -> Self {
+    fn start(exe: &str, pipe: &str, args: &[&str]) -> Self {
         let mut child = Command::new(exe)
             .args(args)
-            .env("TOP_ISLAND_PORT", port.to_string())
+            .env("TOP_ISLAND_PIPE", pipe)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -181,8 +199,8 @@ impl Drop for Agent {
 
 #[test]
 fn report_reaches_the_island_and_leaving_ends_the_session() {
-    let (server, rx, port) = island(AgentsConfig::default());
-    let mut agent = Agent::start(EXE, port, &["mcp"]);
+    let (server, rx, pipe) = island(AgentsConfig::default());
+    let mut agent = Agent::start(EXE, &pipe, &["mcp"]);
     let report = json!({ "stages": ["读代码", "改接口"], "step": 2, "done": 3, "total": 8 });
     assert_eq!(
         agent.call("report_progress", report)["content"][0]["text"],
@@ -204,17 +222,16 @@ fn report_reaches_the_island_and_leaving_ends_the_session() {
 
 #[test]
 fn island_started_later_knows_when_the_report_was_made() {
-    let spare = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-    let port = spare.local_addr().unwrap().port();
-    drop(spare);
-    let mut agent = Agent::start(EXE, port, &["mcp"]);
-    agent.call("report_progress", json!({ "stages": ["a"], "step": 1 }));
-    // Windows 对空端口会自行重连
-    std::thread::sleep(Duration::from_millis(1500));
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).unwrap();
-    let (tx, rx) = channel();
+    let pipe = unused();
+    let mut agent = Agent::start(EXE, &pipe, &["mcp"]);
+    let mut report = |args: Value| {
+        let reply = agent.call("report_progress", args);
+        reply["content"][0]["text"].as_str().unwrap().to_string()
+    };
+    assert_eq!(report(json!({ "stages": ["a"], "step": 1 })), "ok");
+    std::thread::sleep(Duration::from_millis(10));
     let started = now_ms();
-    let _server = Server::start(listener, AgentsConfig::default(), Vec::new(), Probe(tx));
+    let (_server, rx) = island_at(&pipe, AgentsConfig::default());
     let next = || {
         until(&rx, |seen| match seen {
             Seen::Sessions(mut list) => list.pop(),
@@ -222,19 +239,19 @@ fn island_started_later_knows_when_the_report_was_made() {
         })
     };
     assert!(next().updated_at < started);
-    agent.call("report_progress", json!({ "done": 1, "total": 3 }));
+    assert_eq!(report(json!({ "done": 1, "total": 3 })), "ok");
     assert!(next().updated_at >= started);
 }
 
 #[test]
 fn command_hook_updates_the_session_of_its_host() {
-    let (_server, rx, port) = island(AgentsConfig::default());
-    let mut agent = Agent::start(EXE, port, &["mcp"]);
+    let (_server, rx, pipe) = island(AgentsConfig::default());
+    let mut agent = Agent::start(EXE, &pipe, &["mcp"]);
     agent.call("report_progress", json!({ "stages": ["a"], "step": 1 }));
     until(&rx, |seen| {
         matches!(seen, Seen::Sessions(list) if !list.is_empty()).then_some(())
     });
-    run_hook(port, "waiting");
+    run_hook(&pipe, "waiting");
     let s = until(&rx, |seen| match seen {
         Seen::Sessions(mut list) => list.pop(),
         _ => None,
@@ -248,7 +265,7 @@ fn restarted_island_gets_the_whole_session_back() {
     let report = json!({ "title": "迁移", "stages": ["a", "b"], "step": 2, "done": 1, "total": 3 });
     let ask = json!({ "event": "PermissionRequest", "tool": "Bash", "detail": "清理" });
     let hook = |event: &str| json!({ "event": event, "agent": "" });
-    type Act<'a> = Box<dyn Fn(&mut Agent, u16) + Send + 'a>;
+    type Act<'a> = Box<dyn Fn(&mut Agent, &str) + Send + 'a>;
     let mcp = |name: &'static str, args: Value| -> Act {
         Box::new(move |a, _| {
             a.call(name, args.clone());
@@ -262,7 +279,7 @@ fn restarted_island_gets_the_whole_session_back() {
         (
             vec![
                 mcp("report_progress", report.clone()),
-                Box::new(|_, port| run_hook(port, "waiting")),
+                Box::new(|_, pipe| run_hook(pipe, "waiting")),
             ],
             Phase::Waiting,
         ),
@@ -275,18 +292,18 @@ fn restarted_island_gets_the_whole_session_back() {
     std::thread::scope(|scope| {
         for (acts, phase) in cases {
             scope.spawn(move || {
-                let (server, rx, port) = island(AgentsConfig::default());
-                let relay = Relay::start(port);
-                let mut agent = Agent::start(EXE, relay.port, &["mcp", "--hooks"]);
+                let (server, rx, pipe) = island(AgentsConfig::default());
+                let relay = Relay::start(&pipe);
+                let mut agent = Agent::start(EXE, &relay.pipe, &["mcp", "--hooks"]);
                 for act in &acts {
-                    act(&mut agent, port);
+                    act(&mut agent, &pipe);
                 }
                 session(&rx, |s| s.phase == phase);
                 // 等接入程序收到回传
                 std::thread::sleep(Duration::from_millis(300));
                 let mut before = server.sessions();
-                let (_next, rx, port) = island(AgentsConfig::default());
-                relay.cut(port);
+                let (_next, rx, pipe) = island(AgentsConfig::default());
+                relay.cut(&pipe);
                 let after = session(&rx, |_| true);
                 before[0].id = after.id;
                 assert_eq!(after, before[0]);
@@ -297,9 +314,9 @@ fn restarted_island_gets_the_whole_session_back() {
 
 #[test]
 fn dropped_connection_changes_nothing_on_the_island() {
-    let (server, rx, port) = island(AgentsConfig::default());
-    let relay = Relay::start(port);
-    let mut agent = Agent::start(EXE, relay.port, &["mcp", "--hooks"]);
+    let (server, rx, pipe) = island(AgentsConfig::default());
+    let relay = Relay::start(&pipe);
+    let mut agent = Agent::start(EXE, &relay.pipe, &["mcp", "--hooks"]);
     agent.call("report_progress", json!({ "stages": ["a"], "step": 1 }));
     let ask = json!({ "event": "PermissionRequest", "tool": "Bash" });
     agent.call("hook", ask);
@@ -308,7 +325,7 @@ fn dropped_connection_changes_nothing_on_the_island() {
     let muted = session(&rx, |s| s.muted);
     // 刚连上就断的要等下一次重试
     std::thread::sleep(Duration::from_secs(5));
-    relay.cut(port);
+    relay.cut(&pipe);
     let seen = |rx: &Receiver<Seen>| {
         until(rx, |seen| match seen {
             Seen::Sessions(list) => Some(list),
@@ -325,7 +342,10 @@ fn dropped_connection_changes_nothing_on_the_island() {
 
 #[test]
 fn older_agents_are_still_shown_and_leave_at_once() {
-    let (_server, rx, port) = island(AgentsConfig::default());
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (server, rx, _) = island(AgentsConfig::default());
+    server.listen_tcp(listener);
     let mut agent = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
     let hello = json!({ "token": TOKEN, "id": "codex", "source": "Codex", "cwd": "/a/b" });
     let report = json!({
@@ -344,8 +364,8 @@ fn older_agents_are_still_shown_and_leave_at_once() {
 
 #[test]
 fn interrupted_turn_leaves_the_island_without_finishing() {
-    let (server, rx, port) = island(AgentsConfig::default());
-    let mut agent = Agent::start(EXE, port, &["mcp", "--hooks"]);
+    let (server, rx, pipe) = island(AgentsConfig::default());
+    let mut agent = Agent::start(EXE, &pipe, &["mcp", "--hooks"]);
     agent.call("report_progress", json!({ "stages": ["a"], "step": 1 }));
     agent.call("hook", json!({ "event": "Interrupt" }));
     let phases = |seen| match seen {
@@ -363,13 +383,13 @@ fn interrupted_turn_leaves_the_island_without_finishing() {
 
 #[test]
 fn test_message_names_the_project_it_ran_in() {
-    let (_server, rx, port) = island(AgentsConfig::default());
+    let (_server, rx, pipe) = island(AgentsConfig::default());
     let dir = std::env::temp_dir().join(format!("我的项目 {}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let mut test = Command::new(EXE)
         .arg("test")
         .current_dir(&dir)
-        .env("TOP_ISLAND_PORT", port.to_string())
+        .env("TOP_ISLAND_PIPE", &pipe)
         .stdout(Stdio::null())
         .spawn()
         .unwrap();
@@ -383,18 +403,18 @@ fn test_message_names_the_project_it_ran_in() {
 }
 
 #[test]
-fn test_message_fails_when_another_program_holds_the_port() {
+fn test_message_fails_when_another_program_holds_the_pipe() {
     for answer in ["", "220 ready\n"] {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let port = listener.local_addr().unwrap().port();
+        let pipe = unused();
+        let mut listener = Listener::bind(&pipe).unwrap();
         std::thread::spawn(move || {
-            let (mut conn, _) = listener.accept().unwrap();
+            let mut conn = listener.accept(None).unwrap();
             conn.write_all(answer.as_bytes()).unwrap();
             let _ = std::io::copy(&mut conn, &mut std::io::sink());
         });
         let test = Command::new(EXE)
             .arg("test")
-            .env("TOP_ISLAND_PORT", port.to_string())
+            .env("TOP_ISLAND_PIPE", &pipe)
             .output()
             .unwrap();
         assert!(!test.status.success(), "{answer:?}");
@@ -403,8 +423,8 @@ fn test_message_fails_when_another_program_holds_the_port() {
 
 #[test]
 fn planner_tools_follow_access_and_calls_are_answered() {
-    let (server, rx, port) = island(AgentsConfig::default());
-    let mut agent = Agent::start(EXE, port, &["mcp"]);
+    let (server, rx, pipe) = island(AgentsConfig::default());
+    let mut agent = Agent::start(EXE, &pipe, &["mcp"]);
     assert_eq!(agent.tools(), ["report_progress"]);
     let refused = agent.call("read_planner", json!({}));
     assert_eq!(refused["isError"], true);
@@ -437,7 +457,7 @@ fn planner_tools_follow_access_and_calls_are_answered() {
 
 #[test]
 fn installs_over_a_running_exe() {
-    let (_server, rx, port) = island(AgentsConfig::default());
+    let (_server, rx, pipe) = island(AgentsConfig::default());
     let dir = std::env::temp_dir().join(format!("top island 测试 {}", std::process::id()));
     setup::install(&dir, &std::fs::read(EXE).unwrap()).unwrap();
     let exe = dir.join("top-island-agent.exe");
@@ -446,7 +466,7 @@ fn installs_over_a_running_exe() {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
-    let agent = Agent::start(&exe.to_string_lossy(), port, &["mcp"]);
+    let agent = Agent::start(&exe.to_string_lossy(), &pipe, &["mcp"]);
     until(&rx, |seen| matches!(seen, Seen::Tools(_)).then_some(()));
     setup::install(&dir, b"next version").unwrap();
     assert_eq!(std::fs::read(&exe).unwrap(), b"next version");

@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -14,6 +14,36 @@ const MAX_LINE: u64 = 256 * 1024;
 const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(1);
 const REJOIN_WAIT: Duration = Duration::from_secs(2);
+const ACCEPT_RETRY: Duration = Duration::from_secs(1);
+
+trait Conn: Read + Write + Send + Sized + 'static {
+    fn set_timeouts(&mut self, read: Option<Duration>, write: Duration) -> io::Result<()>;
+    fn try_clone(&self) -> io::Result<Self>;
+}
+
+#[cfg(windows)]
+impl Conn for island_pipe::Pipe {
+    fn set_timeouts(&mut self, read: Option<Duration>, write: Duration) -> io::Result<()> {
+        self.set_read_timeout(read);
+        self.set_write_timeout(Some(write));
+        Ok(())
+    }
+
+    fn try_clone(&self) -> io::Result<Self> {
+        self.try_clone()
+    }
+}
+
+impl Conn for TcpStream {
+    fn set_timeouts(&mut self, read: Option<Duration>, write: Duration) -> io::Result<()> {
+        self.set_read_timeout(read)?;
+        self.set_write_timeout(Some(write))
+    }
+
+    fn try_clone(&self) -> io::Result<Self> {
+        self.try_clone()
+    }
+}
 
 pub trait Host: Send + Sync + 'static {
     fn sessions(&self, list: &[AgentSession]);
@@ -39,10 +69,11 @@ pub struct Allow {
 struct Inner {
     hub: Hub,
     access: AgentsConfig,
-    streams: BTreeMap<u64, TcpStream>,
+    streams: BTreeMap<u64, Box<dyn Write + Send>>,
     /// 值为连接与对方的编号
     calls: BTreeMap<u64, (u64, Value)>,
     next_call: u64,
+    next_conn: u64,
 }
 
 struct Shared {
@@ -61,12 +92,7 @@ impl std::fmt::Debug for Server {
 }
 
 impl Server {
-    pub fn start(
-        listener: TcpListener,
-        access: AgentsConfig,
-        known: Vec<AgentTool>,
-        host: impl Host,
-    ) -> Self {
+    pub fn new(access: AgentsConfig, known: Vec<AgentTool>, host: impl Host) -> Self {
         let shared = Arc::new(Shared {
             inner: Mutex::new(Inner {
                 hub: Hub::new(known),
@@ -74,17 +100,36 @@ impl Server {
                 streams: BTreeMap::new(),
                 calls: BTreeMap::new(),
                 next_call: 0,
+                next_conn: 0,
             }),
             host: Box::new(host),
         });
-        let accepting = Arc::clone(&shared);
-        std::thread::spawn(move || {
-            for (conn, stream) in listener.incoming().flatten().enumerate() {
-                let shared = Arc::clone(&accepting);
-                std::thread::spawn(move || shared.serve(conn as u64 + 1, stream));
+        Self { shared }
+    }
+
+    #[cfg(windows)]
+    pub fn listen(&self, mut listener: island_pipe::Listener) {
+        self.accept(move || listener.accept(None));
+    }
+
+    pub fn listen_tcp(&self, listener: TcpListener) {
+        self.accept(move || listener.accept().map(|(stream, _)| stream));
+    }
+
+    fn accept<C: Conn>(&self, mut next: impl FnMut() -> io::Result<C> + Send + 'static) {
+        let shared = Arc::clone(&self.shared);
+        std::thread::spawn(move || loop {
+            match next() {
+                Ok(stream) => {
+                    let shared = Arc::clone(&shared);
+                    std::thread::spawn(move || shared.serve(stream));
+                }
+                Err(e) => {
+                    eprintln!("[agents] 接受连接失败: {e}");
+                    std::thread::sleep(ACCEPT_RETRY);
+                }
             }
         });
-        Self { shared }
     }
 
     pub fn sessions(&self) -> Vec<AgentSession> {
@@ -130,9 +175,8 @@ impl Shared {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn serve(&self, conn: u64, stream: TcpStream) {
-        let _ = stream.set_read_timeout(Some(HELLO_TIMEOUT));
-        let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
+    fn serve(&self, mut stream: impl Conn) {
+        let _ = stream.set_timeouts(Some(HELLO_TIMEOUT), WRITE_TIMEOUT);
         let mut reader = BufReader::new(stream);
         // 网页也能连本机
         let Some(hello) = read_frame(&mut reader).filter(|v| v["token"] == TOKEN) else {
@@ -154,15 +198,17 @@ impl Shared {
         let Ok(mut stream) = reader.get_ref().try_clone() else {
             return;
         };
-        let _ = reader.get_ref().set_read_timeout(None);
+        let _ = reader.get_mut().set_timeouts(None, WRITE_TIMEOUT);
         let rejoins = !client.key.is_empty();
-        let id = {
+        let (id, conn) = {
             let mut inner = self.lock();
             let _ = writeln!(stream, "{}", access_frame(inner.access));
+            inner.next_conn += 1;
+            let conn = inner.next_conn;
             let id = inner.hub.join(conn, client);
-            inner.streams.insert(id, stream);
+            inner.streams.insert(id, Box::new(stream));
             self.host.tools(&inner.hub.tools());
-            id
+            (id, conn)
         };
         while let Some(frame) = read_frame(&mut reader) {
             let mut inner = self.lock();
@@ -270,7 +316,7 @@ fn access_frame(access: AgentsConfig) -> Value {
     json!({ "t": "access", "tasks": access.tasks, "alarms": access.alarms })
 }
 
-fn read_frame(reader: &mut BufReader<TcpStream>) -> Option<Value> {
+fn read_frame(reader: &mut BufReader<impl Read>) -> Option<Value> {
     let mut line = String::new();
     reader.by_ref().take(MAX_LINE).read_line(&mut line).ok()?;
     serde_json::from_str(&line).ok()

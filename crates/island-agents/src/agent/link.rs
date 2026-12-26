@@ -1,14 +1,14 @@
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
-use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpStream};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use island_agents::hub::{Client, Hub};
 use island_agents::server::now_ms;
-use island_agents::{PORT, TOKEN};
+use island_agents::TOKEN;
 use island_core::AgentsConfig;
+use island_pipe::Pipe;
 use serde_json::{json, Value};
 
 use crate::procs;
@@ -58,7 +58,7 @@ impl Link {
                 "host": procs::host(),
                 "key": format!("{}-{}", std::process::id(), now_ms()),
             });
-            let mut conn: Option<TcpStream> = None;
+            let mut conn: Option<Pipe> = None;
             let mut round = 0;
             let mut tried = Instant::now();
             let mut mine = Hub::default();
@@ -124,7 +124,7 @@ impl Link {
                     .is_some_and(|c| writeln!(c, "{frame}").is_ok());
                 if !sent {
                     if let Some(c) = conn.take() {
-                        let _ = c.shutdown(Shutdown::Both);
+                        c.shutdown();
                     }
                     lock(&shared.calls).remove(&frame["id"].as_u64().unwrap_or_default());
                 }
@@ -170,7 +170,7 @@ impl Shared {
     }
 }
 
-fn listen(conn: TcpStream, round: u64, tx: Sender<Msg>, shared: Arc<Shared>, on_access: fn()) {
+fn listen(conn: Pipe, round: u64, tx: Sender<Msg>, shared: Arc<Shared>, on_access: fn()) {
     std::thread::spawn(move || {
         for line in BufReader::new(conn).lines() {
             let Ok(line) = line else { break };
@@ -224,9 +224,9 @@ pub fn send_test() -> bool {
         "finished": true,
     });
     let mut line = String::new();
-    let _ = c.set_read_timeout(Some(CALL_WAIT));
+    c.set_read_timeout(Some(CALL_WAIT));
     let _ = writeln!(c, "{frame}");
-    let _ = BufReader::new(&c).read_line(&mut line);
+    let _ = BufReader::new(&mut c).read_line(&mut line);
     let reply: Value = serde_json::from_str(&line).unwrap_or_default();
     if reply["t"] != "access" {
         return false;
@@ -242,14 +242,10 @@ pub fn send_hook(event: &str) {
     }
 }
 
-fn connect(hello: &Value, wait: Duration) -> Option<TcpStream> {
-    let port = std::env::var("TOP_ISLAND_PORT")
-        .ok()
-        .and_then(|p| p.parse().ok())
-        .unwrap_or(PORT);
-    let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
-    let mut c = TcpStream::connect_timeout(&addr, wait).ok()?;
-    c.set_write_timeout(Some(Duration::from_secs(1))).ok()?;
+fn connect(hello: &Value, wait: Duration) -> Option<Pipe> {
+    let service = std::env::var("TOP_ISLAND_PIPE");
+    let mut c = Pipe::connect(service.as_deref().unwrap_or(island_pipe::AGENTS), wait).ok()?;
+    c.set_write_timeout(Some(Duration::from_secs(1)));
     writeln!(c, "{hello}").ok()?;
     Some(c)
 }

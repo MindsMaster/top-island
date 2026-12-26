@@ -6,6 +6,7 @@ members = [
     "crates/island-cloudmusic-bridge",
     "crates/island-core",
     "crates/island-kugou-bridge",
+    "crates/island-pipe",
     "crates/island-services",
     "crates/island-state",
     "crates/island-ui",
