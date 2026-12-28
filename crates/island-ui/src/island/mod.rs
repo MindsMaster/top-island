@@ -597,7 +597,7 @@ impl Island {
             let tall = (model.settings.island.hidden_peek as f32).max(4.0);
             return Hot {
                 interactive: Some(Vec::new()),
-                hover: centered(self.edge.target(), 0.0, tall),
+                hover: centered(REST, 0.0, tall),
                 open,
             };
         }

@@ -223,6 +223,21 @@ fn drag_up_hides_and_edge_brings_back() {
 }
 
 #[test]
+fn whole_resting_width_brings_it_back() {
+    let rest = stage().bounds("pill");
+    for x in [rest.left() + px(2.0), rest.right() - px(2.0)] {
+        let mut s = stage();
+        let at = s.center("pill");
+        s.drag(at, 0.0, -30.0);
+        s.settle();
+        s.point_to(FAR);
+        s.point_to(point(x, px(1.0)));
+        s.run(800);
+        assert!(!s.island(|i| i.hidden()));
+    }
+}
+
+#[test]
 fn fullscreen_peek_hides_again_on_leave() {
     let mut s = stage();
     s.change(|i, window, cx| i.set_fullscreen(true, window, cx));

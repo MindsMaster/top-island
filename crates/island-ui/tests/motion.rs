@@ -347,7 +347,6 @@ fn agents_waiting_in_fullscreen_only_lights_the_edge() {
     give(&mut s, Event::AgentSessions(vec![one]));
     s.settle();
     assert!(s.island(|i| i.hidden()));
-    assert_eq!(s.hot().hover.size.width, px(96.0));
     let island = s.model.clone();
     assert!(!s.cx.update(|_, cx| island.read(cx).buried(cx)));
 }
