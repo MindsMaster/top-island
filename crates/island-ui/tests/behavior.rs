@@ -467,6 +467,19 @@ fn alert_waits_until_the_panel_closes() {
 }
 
 #[test]
+fn update_stays_until_put_off() {
+    let mut s = stage();
+    let ready = Event::Update(Update::Ready("0.1.0".into()));
+    s.data(|store, cx| store.receive(ready, cx));
+    s.run(60_000);
+    let at = s.center("later");
+    s.click(at);
+    s.settle();
+    assert!(s.find("restart").is_none());
+    assert!(!s.sent().contains(&Command::InstallUpdate));
+}
+
+#[test]
 fn copied_link_can_be_opened_for_six_seconds() {
     let copied = || Event::Clipboard(Clip::Text("https://example.com/a".into()));
     let mut s = stage();

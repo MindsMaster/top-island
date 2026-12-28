@@ -16,7 +16,6 @@ use crate::tone::{self, Tone};
 use crate::weather::Weather;
 use crate::{planner, Command, Event, Lang, Mono, Now};
 
-const UPDATE_MS: i64 = 10_000;
 const FAILED_MS: i64 = 3_000;
 const ALERT_LINGER_MS: i64 = 2_000;
 
@@ -108,8 +107,7 @@ pub enum Alert {
 impl Alert {
     fn stays(&self) -> i64 {
         match self {
-            Self::Ringing => i64::MAX,
-            Self::Update(_) => UPDATE_MS,
+            Self::Ringing | Self::Update(_) => i64::MAX,
             Self::Offer(_) => OFFER_MS,
             Self::OpenFailed(_) => FAILED_MS,
         }
@@ -141,6 +139,8 @@ pub struct Model {
     pub view: View,
     system: Lang,
     alert: Option<(Alert, Stay)>,
+    /// 留到用户关掉
+    prompt: Option<Alert>,
     rang: bool,
 }
 
@@ -177,6 +177,7 @@ impl Model {
             view: View::default(),
             system,
             alert: None,
+            prompt: None,
             rang: false,
             settings,
         }
@@ -238,12 +239,16 @@ impl Model {
             Event::SoundPicked(sound) => self.pick_sound(sound, out),
             Event::WechatKey(key) => self.wechat = key,
             Event::Update(update) => {
-                if let Update::Ready(version) = &update {
-                    if self.update != update {
-                        self.warn(Alert::Update(version.clone()), now.mono);
+                if self.update != update {
+                    self.prompt = match &update {
+                        Update::Ready(version) => Some(Alert::Update(version.clone())),
+                        _ => None,
+                    };
+                    if self.prompt.is_some() {
+                        self.dismiss();
                     }
+                    self.update = update;
                 }
-                self.update = update;
             }
             Event::Failed(command, _) => {
                 let target = match command {
@@ -285,12 +290,19 @@ impl Model {
         self.alert = None;
     }
 
+    pub fn put_off_update(&mut self) {
+        self.prompt = None;
+    }
+
     pub fn alert(&self) -> Option<&Alert> {
         if self.alarms.ringing.is_some() {
             return Some(&Alert::Ringing);
         }
         let open = self.view.mode != Mode::Large && !self.view.hidden;
-        self.alert.as_ref().filter(|_| open).map(|(alert, _)| alert)
+        let clear = self.notices.popup.is_none() && !self.urgent();
+        let prompt = self.prompt.as_ref().filter(|_| clear);
+        let alert = self.alert.as_ref().map(|(alert, _)| alert);
+        alert.or(prompt).filter(|_| open)
     }
 
     pub fn owner(&self, now: i64) -> Option<Owner> {
@@ -652,6 +664,35 @@ mod tests {
                 assert!(m.alert().is_none() && m.notices.popup.is_none());
             }
         }
+    }
+
+    #[test]
+    fn an_update_stays_until_put_off() {
+        let ready = || Event::Update(Update::Ready("0.1.0".into()));
+        let update = Alert::Update("0.1.0".into());
+        let mut m = empty();
+        show(&mut m, Mode::Still, true, &start());
+        give(&mut m, ready(), &start());
+        m.tick(&later(3_600_000), &mut vec![]);
+        show(&mut m, Mode::Still, false, &later(3_600_000));
+        assert_eq!(m.alert(), Some(&update));
+
+        let link = Event::Clipboard(Clip::Text("https://example.com".into()));
+        give(&mut m, link, &later(3_600_000));
+        assert!(matches!(m.alert(), Some(Alert::Offer(_))));
+        m.tick(&later(3_606_000), &mut vec![]);
+        assert_eq!(m.alert(), Some(&update));
+
+        give(&mut m, notice(), &later(3_606_000));
+        assert_eq!(m.alert(), None);
+        assert_eq!(m.owner(ms(&later(3_606_000))), Some(Owner::Messages));
+        m.tick(&later(3_611_000), &mut vec![]);
+        assert_eq!(m.alert(), Some(&update));
+
+        m.put_off_update();
+        give(&mut m, ready(), &later(3_612_000));
+        assert_eq!(m.alert(), None);
+        assert!(m.update_ready());
     }
 
     #[test]

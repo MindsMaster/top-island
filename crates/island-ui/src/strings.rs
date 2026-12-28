@@ -259,6 +259,7 @@ strings! {
     access_hint => "已开放的内容将发送给 Agent 使用的模型。", "Shared content is sent to your agent's model.";
     update_ready(version) => "新版本 {version} 已下载", "Version {version} downloaded";
     update_restart => "重启更新", "Restart";
+    update_later => "稍后", "Later";
 }
 
 codes! {

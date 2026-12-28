@@ -153,11 +153,17 @@ impl Island {
                 ("bell", text, Some(snooze), Some(stop))
             }
             Alert::Update(version) => {
+                let later = act("later", s::update_later(lang)).when(live, |el| {
+                    el.on_click(run(|model, _, _, _| model.put_off_update()))
+                });
                 let restart = act("restart", s::update_restart(lang)).when(live, |el| {
-                    el.on_click(run(|_, _, _, out| out.push(Command::InstallUpdate)))
+                    el.on_click(run(|model, _, _, out| {
+                        model.put_off_update();
+                        out.push(Command::InstallUpdate);
+                    }))
                 });
                 let text = s::update_ready(lang, version).to_string();
-                ("refresh", text, None, Some(restart))
+                ("refresh", text, Some(later), Some(restart))
             }
             Alert::Offer(offer) => {
                 use island_state::clipboard::Offer;
