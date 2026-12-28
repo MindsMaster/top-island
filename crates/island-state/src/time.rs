@@ -38,7 +38,7 @@ impl Now {
     }
 }
 
-/// 可见才计时 悬停时停住
+/// 被盖住时不计时 悬停时停住
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct Stay {
     span: i64,

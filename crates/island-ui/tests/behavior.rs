@@ -238,6 +238,22 @@ fn whole_resting_width_brings_it_back() {
 }
 
 #[test]
+fn old_link_is_gone_when_pulled_back() {
+    let mut s = stage();
+    let at = s.center("pill");
+    s.drag(at, 0.0, -30.0);
+    s.settle();
+    s.point_to(FAR);
+    let copied = Event::Clipboard(Clip::Text("https://example.com/a".into()));
+    s.data(|store, cx| store.receive(copied, cx));
+    s.run(10_000);
+    s.point_to(point(px(WINDOW.width / 2.0), px(1.0)));
+    s.settle();
+    assert!(!s.island(|i| i.hidden()));
+    assert!(s.find("open").is_none() && s.find("settings").is_some());
+}
+
+#[test]
 fn fullscreen_peek_hides_again_on_leave() {
     let mut s = stage();
     s.change(|i, window, cx| i.set_fullscreen(true, window, cx));

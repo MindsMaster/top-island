@@ -458,16 +458,19 @@ impl Model {
             self.agents.selected = None;
         }
 
-        let hovered = self.view.hovered;
-        let shown = self.alert().is_some();
+        // 隐藏期间照常计时
+        let hidden = self.view.hidden;
+        let hovered = self.view.hovered && !hidden;
+        let shown = hidden || self.alert().is_some();
         if let Some((_, stay)) = &mut self.alert {
             stay.show(shown, hovered, now.mono);
         }
         let ms = now.ms();
-        let owner = self.owner(ms).filter(|_| !self.view.hidden);
-        let popup = owner == Some(Owner::Messages);
+        let owner = self.owner(ms);
+        let popup = hidden || owner == Some(Owner::Messages);
         self.notices.show_popup(popup, hovered, now.mono);
-        let edit = owner == Some(Owner::Agents)
+        let edit = !hidden
+            && owner == Some(Owner::Agents)
             && matches!(self.agents.capsule(false, ms), Some(Capsule::Edit(_)));
         self.agents.show_edit(edit, hovered, now.mono);
     }
@@ -628,6 +631,27 @@ mod tests {
         assert!(m.alert().is_some());
         m.tick(&later(66_000), &mut vec![]);
         assert_eq!(m.alert(), None);
+    }
+
+    #[test]
+    fn hiding_does_not_stop_the_clock() {
+        let link = || Event::Clipboard(Clip::Text("https://example.com".into()));
+        for (event, span) in [(link(), 6_000), (notice(), 5_000)] {
+            for back in [span - 1_000, span] {
+                let mut m = empty();
+                give(&mut m, event.clone(), &start());
+                show(&mut m, Mode::Still, true, &later(1_000));
+                m.view.hovered = true;
+                m.settle(&later(2_000), &mut vec![]);
+                m.tick(&later(back), &mut vec![]);
+                m.view.hovered = false;
+                show(&mut m, Mode::Still, false, &later(back));
+                let left = m.alert().is_some() || m.notices.popup.is_some();
+                assert_eq!(left, back < span);
+                m.tick(&later(span), &mut vec![]);
+                assert!(m.alert().is_none() && m.notices.popup.is_none());
+            }
+        }
     }
 
     #[test]
